@@ -72,7 +72,7 @@ export async function approvedBatch(n: number, course = 'ELEC-101') {
 
 export async function certsOfBatch(batchId: string): Promise<string[]> {
   const pg = (await import('pg')).default;
-  const c = new pg.Client({ connectionString: process.env.CERT_DATABASE_URL ?? 'postgres://postgres@localhost:5432/skillpass_cert' });
+  const c = new pg.Client({ connectionString: `${process.env.PG_BASE_URL ?? 'postgres://postgres@localhost:5432'}/skillpass_cert` });
   await c.connect();
   const r = await c.query('select cert_no from certificates where batch_id = $1 order by cert_no', [batchId]);
   await c.end();

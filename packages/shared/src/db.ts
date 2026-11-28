@@ -35,6 +35,9 @@ export async function ensureDatabase(url: string) {
   const c = new pg.Client({ connectionString: u.toString() });
   await c.connect();
   const r = await c.query('select 1 from pg_database where datname=$1', [name]);
-  if (r.rowCount === 0) await c.query(`create database "${name}"`);
+  if (r.rowCount === 0) {
+    // several instances may race to create it: "already exists" means another one won, which is fine
+    await c.query(`create database "${name}"`).catch((e) => { if (!['42P04', '23505'].includes(e.code)) throw e; });
+  }
   await c.end();
 }

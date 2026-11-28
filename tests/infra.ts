@@ -1,16 +1,23 @@
 import { execSync, spawn } from 'node:child_process';
 import pg from 'pg';
 
-/** Stop/start parts of the running system. MODE=native (scripts/dev-native.sh) or MODE=docker (docker compose). */
+/**
+ * Stop/start parts of the running system.
+ *   TEST_MODE=native    scripts/dev-native.sh (all tests, incl. crash/outage)
+ *   TEST_MODE=docker    docker compose from the host
+ *   TEST_MODE=container tests run inside the compose network: they can't stop services, so outage tests are skipped
+ */
 const MODE = process.env.TEST_MODE ?? 'native';
 const DOCKER_NAMES: Record<string, string> = {
   'batch-workflow': 'batch-workflow', certificate: 'certificate', 'verify-api': 'verification-api',
   'verify-projector': 'verification-projector', notification: 'notification', 'edge-publisher': 'edge-publisher',
 };
 export function stop(name: string) {
+  if (MODE === 'container') throw new Error('cannot stop services from inside a container');
   execSync(MODE === 'docker' ? `docker compose stop ${DOCKER_NAMES[name]}` : `scripts/dev-native.sh stop ${name}`, { stdio: 'ignore' });
 }
 export function startAll() {
+  if (MODE === 'container') return;
   execSync(MODE === 'docker' ? 'docker compose up -d' : 'scripts/dev-native.sh up', { stdio: 'ignore' });
 }
 export async function waitHealthy(url: string, timeoutMs = 30000) {

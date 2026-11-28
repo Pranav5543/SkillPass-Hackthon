@@ -108,7 +108,7 @@ describe('moment 11: verification data lost and rebuilt', () => {
 
 describe('never: a cancelled or replaced certificate showing as genuine', () => {
   it('late, duplicate and out-of-order events cannot roll a revocation back', async () => {
-    const { db, pool } = createDb('postgres://postgres@localhost:5432/skillpass_verify', 2);
+    const { db, pool } = createDb(`${process.env.PG_BASE_URL ?? 'postgres://postgres@localhost:5432'}/skillpass_verify`, 2);
     const certNo = `NSM-26-ORDR-${String(Date.now()).slice(-4)}`;
     const base = { certNo, name: 'Test Person', courseId: 'X', courseName: 'X', issuedAt: new Date().toISOString() };
     const issued = makeEvent({ type: 'CertificateIssued', aggregateType: 'certificate', aggregateId: certNo, aggregateVersion: 1, traceId: 't', payload: { ...base, status: 'VALID' } });

@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { createApp, errorHandler, ah, HttpError, requireAuth, principal, traceId, appendEvent, makeEvent, EventTypes, rowToEnvelope, type Db } from '@skillpass/shared';
+import { createApp, errorHandler, ah, HttpError, requireAuth, principal, traceId, appendEvent, makeEvent, EventTypes, rowToEnvelope, signToken, type Db } from '@skillpass/shared';
 import { criteriaSchema, validateCriteria, evaluate, type Criteria } from './rules.ts';
 import { parseCandidatesCsv } from './upload.ts';
 import { decide, emitBatchEvent, SLA_SECONDS } from './workflow.ts';
@@ -18,6 +18,35 @@ export function buildApp(db: Db) {
   const assertOwnCentre = (b: any, req: any) => {
     if (principal(req).centreId !== b.centre_id) throw new HttpError(403, 'forbidden', 'not your centre\'s batch');
   };
+
+  // ---------- demo mode only: hands the UI a token per role (stands in for a real identity service) ----------
+  if (process.env.DEMO_MODE !== 'false') {
+    app.get('/dev/session', (_req, res) => res.json({
+      tokens: {
+        centre: signToken({ sub: 'centre-CEN-001', role: 'CENTRE', centreId: 'CEN-001', districtId: 'DIST-HYD', name: 'Sunrise Skills Centre (Hyderabad)' }),
+        officerA: signToken({ sub: 'officer-a', role: 'DISTRICT_OFFICER', districtId: 'DIST-HYD', name: 'Officer A (Hyderabad)' }),
+        officerB: signToken({ sub: 'officer-b', role: 'DISTRICT_OFFICER', districtId: 'DIST-HYD', name: 'Officer B (Hyderabad)' }),
+        officerC: signToken({ sub: 'officer-c', role: 'DISTRICT_OFFICER', districtId: 'DIST-WGL', name: 'Officer C (Warangal)' }),
+        quality: signToken({ sub: 'quality-1', role: 'QUALITY', name: 'Quality Team' }),
+        state: signToken({ sub: 'state-admin', role: 'STATE', name: 'State Office' }),
+      },
+      internalToken: process.env.INTERNAL_TOKEN ?? 'dev-internal-token',
+      partnerKey: process.env.DEMO_PARTNER_KEY ?? 'pk_demo_jobportal_0123456789abcdef',
+    }));
+    app.get('/dev/candidate-token/:ref', (req, res) => res.json({ token: signToken({ sub: req.params.ref, role: 'CANDIDATE' }) }));
+  }
+
+  /** Batches visible to me: a centre sees its own; officers/quality/state see recent ones (their queues are /queue). */
+  app.get('/batches', requireAuth(), ah(async (req, res) => {
+    const p = principal(req);
+    const r = await db.execute(sql`select b.*, r.version as rule_version,
+        (select count(*) from candidates c where c.batch_id = b.id)::int as candidate_count,
+        (select count(*) from candidates c where c.batch_id = b.id and c.qualifies)::int as qualifying_count
+      from batches b left join rule_versions r on r.id = b.rule_version_id
+      ${p.role === 'CENTRE' ? sql`where b.centre_id = ${p.centreId!}` : sql``}
+      order by b.created_at desc limit 50`);
+    res.json(r.rows);
+  }));
 
   // ---------- course rules (state office) ----------
   app.get('/courses', ah(async (_req, res) => res.json((await db.execute(sql`select * from courses order by id`)).rows)));

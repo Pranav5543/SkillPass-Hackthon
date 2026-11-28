@@ -55,7 +55,8 @@ describe('moment 4: every qualifying candidate gets exactly one certificate on t
   });
 });
 
-describe('moment 6: approvals part of the system is down', () => {
+// needs to stop containers/processes from the test runner: native mode (or run it by hand: see README)
+describe.runIf(isNative)('moment 6: approvals part of the system is down', () => {
   it('verification keeps answering, and a batch approved just before the outage is not lost', async () => {
     const existing = (await q('cert', `select cert_no from certificates where status = 'VALID' limit 1`))[0].cert_no;
     const { id: batchId, requested } = await approvedBatch(5, 'RETAIL-201');

@@ -25,8 +25,10 @@ case "${1:-up}" in
     start verify-webhooks env SERVICE_NAME=verify-webhooks ROLE=webhooks WEBHOOK_MAX_BACKOFF_SECONDS=${WEBHOOK_MAX_BACKOFF_SECONDS:-5} npx tsx services/verification/src/main.ts
     start edge-publisher  env SERVICE_NAME=edge-publisher npx tsx services/edge-publisher/src/main.ts
     start notification    env SERVICE_NAME=notification WA_RECEIPT_TIMEOUT_SECONDS=${WA_RECEIPT_TIMEOUT_SECONDS:-6} npx tsx services/notification/src/main.ts
-    export NGINX_MIME=/etc/nginx/mime.types NGINX_LOG_DIR=$LOG EDGE_PORT=8080 EDGE_STATIC=$PWD/edge/static EDGE_DATA=$PWD/edge/data VERIFY_UPSTREAM=127.0.0.1:4003
-    envsubst '${NGINX_MIME} ${NGINX_LOG_DIR} ${EDGE_PORT} ${EDGE_STATIC} ${EDGE_DATA} ${VERIFY_UPSTREAM}' < edge/nginx.conf.template > "$LOG/nginx.conf"
+    export NGINX_MIME=/etc/nginx/mime.types NGINX_LOG_DIR=$LOG EDGE_PORT=8080 EDGE_STATIC=$PWD/edge/static EDGE_DATA=$PWD/edge/data EDGE_APP=$PWD/web/dist \
+      NGINX_RESOLVER=127.0.0.1 BATCH_UPSTREAM=127.0.0.1:4001 CERT_UPSTREAM=127.0.0.1:4002 VERIFY_UPSTREAM=127.0.0.1:4003 NOTIFY_UPSTREAM=127.0.0.1:4004 MOCKS_UPSTREAM=127.0.0.1:4100
+    [ -f web/dist/index.html ] || (cd web && npm install --silent && npm run build >/dev/null)
+    envsubst '${NGINX_MIME} ${NGINX_LOG_DIR} ${EDGE_PORT} ${EDGE_STATIC} ${EDGE_DATA} ${EDGE_APP} ${NGINX_RESOLVER} ${BATCH_UPSTREAM} ${CERT_UPSTREAM} ${VERIFY_UPSTREAM} ${NOTIFY_UPSTREAM} ${MOCKS_UPSTREAM}' < edge/nginx.conf.template > "$LOG/nginx.conf"
     if [ -f /tmp/nginx-skillpass.pid ] && kill -0 "$(cat /tmp/nginx-skillpass.pid)" 2>/dev/null; then nginx -c "$LOG/nginx.conf" -s reload; else nginx -c "$LOG/nginx.conf"; fi
     echo "  edge (nginx) on http://localhost:8080/verify"
     ;;

@@ -7,7 +7,7 @@ const cfg = {
   smsMax: Number(process.env.SMS_MAX_ATTEMPTS ?? 6),
   receiptTimeoutSec: Number(process.env.WA_RECEIPT_TIMEOUT_SECONDS ?? 20),
   ratePerSec: Number(process.env.SEND_RATE_PER_SECOND ?? 50), // pacing: we don't create our own thundering herd
-  publicBaseUrl: process.env.PUBLIC_BASE_URL ?? 'http://localhost:4002',
+  publicBaseUrl: process.env.PUBLIC_BASE_URL ?? 'http://localhost:8080/api/cert',
 };
 const backoff = (n: number) => Math.min(2 ** n, 60);
 

@@ -89,7 +89,7 @@ ok(`partner portal received + verified signature for ${hooks.find((h: any) => h.
 
 say('10. Name correction: old certificate REPLACED → points to the new one');
 const c2 = certs[1];
-const pgc = new (await import('pg')).default.Client({ connectionString: 'postgres://postgres@localhost:5432/skillpass_cert' }); await pgc.connect();
+const pgc = new (await import('pg')).default.Client({ connectionString: `${process.env.PG_BASE_URL ?? 'postgres://postgres@localhost:5432'}/skillpass_cert` }); await pgc.connect();
 const ref = (await pgc.query('select candidate_ref from certificates where cert_no=$1', [c2])).rows[0].candidate_ref; await pgc.end();
 const corr = await call('POST', `${URLS.cert}/certificates/${c2}/corrections`, { token: who.candidate(ref), body: { name: 'Ravi Kumar Reddy', reason: 'Surname missing' } });
 const dec = await call('POST', `${URLS.cert}/corrections/${corr.body.id}/decision`, { token: who.state(), body: { decision: 'APPROVE' } });

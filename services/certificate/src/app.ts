@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { createApp, errorHandler, ah, HttpError, requireAuth, requireInternal, principal, traceId, appendEvent, makeEvent, EventTypes, rowToEnvelope, checkHmacToken, type Db } from '@skillpass/shared';
+import { createApp, errorHandler, ah, HttpError, requireAuth, requireInternal, principal, traceId, appendEvent, makeEvent, EventTypes, rowToEnvelope, checkHmacToken, hmacToken, type Db } from '@skillpass/shared';
 import { issueCertificate, newCertNo, type IssuerCtx } from './issuer.ts';
 
 export function buildApp(db: Db, ctx: IssuerCtx) {
@@ -87,6 +87,39 @@ export function buildApp(db: Db, ctx: IssuerCtx) {
     res.setHeader('cache-control', 'private, max-age=3600');
     fs.createReadStream(file).pipe(res);
   }));
+
+  /** State office: search/list certificates (by batch, number or name). */
+  app.get('/certificates', requireAuth('STATE'), ah(async (req, res) => {
+    const batchId = req.query.batchId ? String(req.query.batchId) : null;
+    const search = req.query.q ? `%${String(req.query.q).trim()}%` : null;
+    const r = await db.execute(sql`select cert_no, candidate_ref, name, course_id, course_name, batch_id, status, replaced_by, replaces, rule_version, override, issued_at
+      from certificates where true ${batchId ? sql`and batch_id = ${batchId}` : sql``}
+      ${search ? sql`and (cert_no ilike ${search} or name ilike ${search} or candidate_ref ilike ${search})` : sql``}
+      order by issued_at desc limit 100`);
+    res.json(r.rows);
+  }));
+
+  const publicBase = process.env.PUBLIC_BASE_URL ?? 'http://localhost:8080/api/cert';
+  /** Candidate: my certificates, with download link, verify link (the QR) and correction requests. */
+  app.get('/my/certificates', requireAuth('CANDIDATE'), ah(async (req, res) => {
+    const ref = principal(req).sub;
+    const certs = (await db.execute(sql`select cert_no, name, course_id, course_name, status, replaced_by, replaces, issued_at, qr from certificates where candidate_ref = ${ref} order by issued_at desc`)).rows as any[];
+    const corrections = (await db.execute(sql`select * from corrections where requested_by = ${ref} order by created_at desc`)).rows;
+    res.json({
+      candidateRef: ref,
+      certificates: certs.map((c) => ({ ...c, qr: undefined,
+        downloadUrl: `${publicBase}/certificates/${c.cert_no}/pdf?t=${hmacToken(c.cert_no, ctx.downloadSecret, 3600)}`,
+        verifyUrl: `${ctx.verifyUrl}#${c.qr}` })),
+      corrections,
+    });
+  }));
+
+  if (process.env.DEMO_MODE !== 'false') {
+    app.get('/dev/candidates', ah(async (_req, res) => {
+      res.json((await db.execute(sql`select distinct on (candidate_ref) candidate_ref, name, course_name, issued_at from certificates order by candidate_ref, issued_at desc limit 200`)).rows
+        .sort((a: any, b: any) => +new Date(b.issued_at) - +new Date(a.issued_at)).slice(0, 30));
+    }));
+  }
 
   app.get('/certificates/:certNo', requireAuth('STATE', 'CANDIDATE'), ah(async (req, res) => {
     const c: any = (await db.execute(sql`select * from certificates where cert_no = ${req.params.certNo}`)).rows[0];

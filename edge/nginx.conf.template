@@ -1,7 +1,8 @@
-# Edge layer. Locally: nginx. In production: a CDN doing the same three things:
-#  1. serve precomputed verification answers as static files (no app server involved)
+# Edge layer. Locally: nginx. In production: a CDN doing the same jobs:
+#  1. serve the web app and precomputed verification answers as static files (no app server involved)
 #  2. cache API answers and serve them stale if the API is down (stale-if-error)
 #  3. rate-limit per IP before traffic reaches the services
+#  4. route /api/<service>/ to each service (one origin for the browser: no CORS)
 worker_processes auto;
 pid /tmp/nginx-skillpass.pid;
 events { worker_connections 4096; }
@@ -11,24 +12,35 @@ http {
   error_log ${NGINX_LOG_DIR}/edge-error.log warn;
   client_body_temp_path /tmp/nginx-body; proxy_temp_path /tmp/nginx-proxy;
   fastcgi_temp_path /tmp/nginx-fcgi; uwsgi_temp_path /tmp/nginx-uwsgi; scgi_temp_path /tmp/nginx-scgi;
+  client_max_body_size 10m;
 
-  limit_req_zone $binary_remote_addr zone=perip:10m rate=20r/s;
+  # Upstreams are resolved per request (variables + resolver), so the edge starts and keeps
+  # serving even while a service container is stopped; that route just returns 502 until it's back.
+  resolver ${NGINX_RESOLVER} valid=5s ipv6=off;
+  resolver_timeout 2s;
+
+  limit_req_zone $binary_remote_addr zone=perip:10m rate=50r/s;
   proxy_cache_path /tmp/nginx-cache levels=1:2 keys_zone=verify:20m max_size=1g inactive=7d use_temp_path=off;
-
-  upstream verification_api { server ${VERIFY_UPSTREAM} max_fails=1 fail_timeout=5s; keepalive 32; }
 
   server {
     listen ${EDGE_PORT};
-    root ${EDGE_STATIC};
+    set $batch   "${BATCH_UPSTREAM}";
+    set $cert    "${CERT_UPSTREAM}";
+    set $verify  "${VERIFY_UPSTREAM}";
+    set $notify  "${NOTIFY_UPSTREAM}";
+    set $mocks   "${MOCKS_UPSTREAM}";
+    proxy_connect_timeout 2s; proxy_read_timeout 15s;
+    proxy_set_header X-Trace-Id $request_id;
 
-    location = /verify { try_files /verify.html =404; add_header Cache-Control "public, max-age=300"; }
+    # ---- web app (React build) ----
+    location / { root ${EDGE_APP}; try_files $uri /index.html; }
+    location /assets/ { root ${EDGE_APP}; add_header Cache-Control "public, max-age=31536000, immutable"; }
+
+    # ---- public verification ----
+    location = /verify { root ${EDGE_STATIC}; try_files /verify.html =404; add_header Cache-Control "public, max-age=300"; }
     location /keys/ { root ${EDGE_DATA}; add_header Cache-Control "public, max-age=3600"; }
-
-    # deny list: tiny, always fresh
-    location = /revocations.json { root ${EDGE_DATA}; add_header Cache-Control "no-cache"; }
-
-    # precomputed answers; if a file isn't published yet, ask the API (and cache that answer)
-    location ~ ^/v/(NSM-[0-9A-Z-]+)\.json$ {
+    location = /revocations.json { root ${EDGE_DATA}; add_header Cache-Control "no-cache"; }   # deny list: tiny, always fresh
+    location ~ ^/v/(NSM-[0-9A-Z-]+)\.json$ {                                                     # precomputed answers
       root ${EDGE_DATA};
       add_header Cache-Control "no-cache";
       add_header X-Served-By "edge-file";
@@ -37,20 +49,22 @@ http {
     location @api_verify {
       limit_req zone=perip burst=40 nodelay;
       rewrite ^/v/(.*)\.json$ /verify/$1 break;
-      proxy_pass http://verification_api;
-      proxy_http_version 1.1; proxy_set_header Connection "";
-      proxy_connect_timeout 1s; proxy_read_timeout 2s;
+      proxy_pass http://$verify;
       proxy_cache verify; proxy_cache_valid 200 404 10s;
       proxy_cache_use_stale error timeout updating http_500 http_502 http_503 http_504;
-      proxy_cache_lock on;                       # stampede protection: one request fills the cache
+      proxy_cache_lock on;                        # stampede protection: one request fills the cache
       add_header X-Served-By "api";
       add_header X-Cache-Status $upstream_cache_status;
     }
 
-    location /api/partner/ {
-      limit_req zone=perip burst=10 nodelay;
-      proxy_pass http://verification_api/partner/;
-      proxy_connect_timeout 1s; proxy_read_timeout 10s;
-    }
+    # ---- partner API ----
+    location /api/partner/ { limit_req zone=perip burst=10 nodelay; rewrite ^/api/(.*)$ /$1 break; proxy_pass http://$verify; }
+
+    # ---- service APIs used by the web app ----
+    location /api/batch/  { rewrite ^/api/batch/(.*)$  /$1 break; proxy_pass http://$batch; }
+    location /api/cert/   { rewrite ^/api/cert/(.*)$   /$1 break; proxy_pass http://$cert; }
+    location /api/verify/ { rewrite ^/api/verify/(.*)$ /$1 break; proxy_pass http://$verify; }
+    location /api/notify/ { rewrite ^/api/notify/(.*)$ /$1 break; proxy_pass http://$notify; }
+    location /api/mocks/  { rewrite ^/api/mocks/(.*)$  /$1 break; proxy_pass http://$mocks; }
   }
 }

@@ -4,6 +4,15 @@ Built for the Navodaya Skills Mission brief. The system decides who qualifies, g
 
 > **One sentence:** last year verification died because it depended on the same live system that was being hammered. Here, every certificate carries its own signature, verification answers are published to the edge in advance, and cancellations travel on a separate fast channel. Any server can fail; verification can't go dark, and a cancelled certificate can't appear genuine.
 
+## Quick start (Windows, Mac or Linux: needs only Docker Desktop)
+
+```bash
+docker compose up --build -d     # first run 5–10 min, then ~30 s
+```
+Open **http://localhost:8080** and start with the **Start here** tab. On Windows, follow [SETUP-WINDOWS.md](SETUP-WINDOWS.md) and run `.\check.ps1` to confirm everything is up.
+
+Every role has its own tab (centre, three officers, quality team, state office, candidate, employers/partners), plus a **System** tab. The System tab shows live service health, lets you break WhatsApp, SMS or the partner portal, lists the partner webhooks we sent, and runs a rebuild from events.
+
 **Contents:**
 1. Requirements note
 2. What is built and what is designed
@@ -69,8 +78,8 @@ The brief says *depth beats breadth*. I built the **spine of the system end to e
 | Partner webhooks (Standard Webhooks signatures, retries for 72h) | ✅ Built |
 | Chaos stand-ins for WhatsApp, SMS and a partner portal | ✅ Built |
 | 37 automated tests (unit plus integration, including crash and outage tests) | ✅ All passing |
-| React UI (centre/officer/state/candidate screens) | 🟡 Not built. Only the public verify page exists. All actions are API-driven (see `scripts/demo.ts`). |
-| Live updates in the browser (SSE) | 🟡 Designed (a gateway consuming the same streams), not built |
+| React (Vite) app: a tab per role, a guided demo, a System panel (health, chaos switches, webhooks, rebuild) | ✅ Built (`web/`), served by the edge on one URL |
+| Live updates in the browser | 🟡 Screens poll every 2–3 s. Server-sent events (a gateway consuming the same streams) are designed, not built. |
 | Identity service, candidate OTP login | 🟡 Stubbed with signed JWTs per role |
 | OpenTelemetry/Jaeger tracing | 🟡 Trace IDs flow through HTTP, events and logs; exporter not wired |
 
@@ -211,11 +220,11 @@ Full catalogue with payloads, plus the webhook format and how partners verify si
 ### With Docker (one command)
 ```bash
 git clone <repo> && cd skillpass
-docker compose up --build        # whole system + demo data (seed container)
+docker compose up --build -d     # whole system + demo data (seed container)
 ```
-Then open:
-- `http://localhost:8080/verify`: public verify page
-- `http://localhost:4100/chaos`: provider failure switches
+Then open `http://localhost:8080`:
+- the web app is at `/`, the public verify page at `/verify`, and every API under `/api/<service>/`.
+- Only port 8080 is published.
 
 Watch the rest cope:
 ```bash
@@ -224,11 +233,9 @@ docker compose stop certificate                                # approvals queue
 docker compose start certificate verification-api verification-projector
 ```
 
-Run the narrated demo and tests against the running stack:
+Run the tests inside the Docker network:
 ```bash
-pnpm install
-DEMO_KILL=docker pnpm demo
-TEST_MODE=docker pnpm test       # crash-injection tests run only in native mode
+docker compose --profile tools run --rm tests     # process-kill tests are skipped in a container; see native mode
 ```
 
 ### Without Docker (how this was developed and tested)
@@ -240,7 +247,8 @@ Requirements:
 
 ```bash
 pnpm install
-scripts/dev-native.sh up      # starts every service as a local process, logs in /tmp/skillpass-logs
+scripts/infra-native.sh       # Linux: local Postgres + 2 Redis (or run your own on the same ports)
+scripts/dev-native.sh up      # every service as a local process + nginx edge with the built web app on :8080
 pnpm seed                     # courses, rules, demo partner
 pnpm demo                     # narrated end-to-end walk-through incl. outages
 pnpm test                     # 37 tests
@@ -314,15 +322,15 @@ Claude (Anthropic) was used throughout: to design the architecture, write most o
 ## 12. Known limitations and next steps
 
 **Honest gaps:**
-- **No React UI.** Only the public verify page. The workflow is fully usable through the API, and `scripts/demo.ts` drives it.
-- **No live updates in the browser (SSE) yet.** The plan is a gateway that consumes the same streams and pushes to role-scoped SSE channels.
-- **Auth is stubbed.** Signed role JWTs, no identity service, no candidate OTP.
+- **The UI polls every 2–3 s rather than receiving pushed updates.** The plan is a gateway that consumes the same streams and pushes to role-scoped SSE channels.
+- **Auth is stubbed.** In demo mode (`DEMO_MODE=true`), `GET /dev/session` hands the UI one signed token per role, and the System tab sends the internal operator token from the browser. Production would use an identity service with OTP and keep operator endpoints off the public edge.
+- **Inside Docker, the test suite skips the tests that kill processes** (worker crash, outages), because a container can't stop its siblings. Those tests run in native mode, and the same failures are shown live with `docker compose stop/kill` (SETUP-WINDOWS.md §3).
 - **Redis Streams durability.** A Redis failover can lose the last ~1s of stream entries *after* they were marked published. Read models can be rebuilt, but notification and issuance consumers would miss them. Fix: a reconciler comparing the outbox with consumer inboxes, or Kafka/Redpanda in production (DEPLOYMENT.md).
 - **Edge publisher writes local files.** In production it writes to object storage and purges the CDN; a single writer per region avoids races on `revocations.json`.
 - **No PDF access control beyond HMAC links.** In production these become pre-signed S3 URLs plus candidate OTP for re-download.
 - **SMS has no real delivery receipt in the mock contract.** "Accepted" counts as done.
 - **SLA escalation emits `BatchEscalated` but doesn't yet notify anyone or auto-reassign.**
-- **Docker Compose is validated (`docker compose config`) but couldn't be run in the build sandbox**, which had no access to Docker Hub. Everything was run and tested natively with the same services, ports and configuration.
+- **The Docker images were not built in the development sandbox**, which had no access to Docker Hub. `docker compose config` validates the setup, and the identical services, nginx config and built web app were run and clicked through natively (headless Chrome) plus the full test suite.
 
 **Next steps, in order:**
 1. React UI on the existing APIs.

@@ -2,7 +2,8 @@
 # Services stay independently deployable: each runs as its own container with its own DB and env.
 FROM node:22-slim
 WORKDIR /app
-RUN corepack enable
+# pnpm pinned via npm (more predictable than corepack on fresh machines)
+RUN npm install -g pnpm@10.28.0 --no-fund --no-audit
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json ./
 COPY packages/shared/package.json packages/shared/
 COPY services/batch-workflow/package.json services/batch-workflow/
