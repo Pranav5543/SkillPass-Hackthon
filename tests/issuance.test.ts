@@ -73,7 +73,9 @@ describe('moment 6: approvals part of the system is down', () => {
 
 describe('never: an event acted on twice', () => {
   it('re-delivering an already-processed event changes nothing', async () => {
-    const [row] = await q('cert', `select * from events where type = 'CertificateIssued' order by id desc limit 1`);
+    // pick a certificate whose message is already settled, so any new send could only come from the duplicate
+    const [settled] = await q('notify', `select cert_no from notifications where status in ('DELIVERED','SMS_SENT') order by created_at desc limit 1`);
+    const [row] = await q('cert', `select * from events where type = 'CertificateIssued' and aggregate_id = $1`, [settled.cert_no]);
     const envelope = { eventId: row.event_id, type: row.type, aggregateType: row.aggregate_type, aggregateId: row.aggregate_id, aggregateVersion: row.aggregate_version, occurredAt: row.occurred_at, traceId: row.trace_id, payload: row.payload };
     const before = await q('notify', `select history from notifications where cert_no = $1`, [row.aggregate_id]);
     const bus = new Redis(process.env.BUS_URL ?? 'redis://localhost:6380');
