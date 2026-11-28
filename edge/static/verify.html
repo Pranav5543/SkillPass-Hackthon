@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verify a certificate · Navodaya Skills Mission</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; color: #1a1a1a; }
+  h1 { font-size: 1.4rem; }
+  form { display: flex; gap: .5rem; margin: 1rem 0; }
+  input { flex: 1; padding: .6rem; font-size: 1rem; text-transform: uppercase; }
+  button { padding: .6rem 1rem; font-size: 1rem; }
+  .card { border-radius: 8px; padding: 1rem 1.2rem; margin: .8rem 0; border: 1px solid #ddd; }
+  .ok { background: #eaf7ee; border-color: #3a9d5d; }
+  .bad { background: #fdecec; border-color: #c0392b; }
+  .warn { background: #fff7e0; border-color: #c99700; }
+  .muted { color: #666; font-size: .85rem; }
+  dt { font-weight: 600; } dd { margin: 0 0 .4rem 0; }
+</style>
+</head>
+<body>
+<h1>Verify a certificate</h1>
+<p class="muted">Scan the QR code on the certificate, or type its number. No login needed.</p>
+<form id="f"><input id="n" placeholder="NSM-26-XXXX-XXXX" autocomplete="off"><button>Check</button></form>
+<div id="out"></div>
+<script>
+/*
+ * Two independent checks:
+ *  1. AUTHENTICITY (offline): the QR carries data signed by the state's Ed25519 key. We verify it here in the
+ *     browser with the public key. Works even if every SkillPass server is down. Edited certificates fail.
+ *  2. STATUS (online): is it still valid, or cancelled/replaced? From the edge file + the revocation list.
+ *     If status can't be fetched we say so honestly — we never claim "valid" without a fresh status.
+ */
+const out = document.getElementById('out');
+const b64u = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const card = (cls, html) => { const d = document.createElement('div'); d.className = 'card ' + cls; d.innerHTML = html; out.appendChild(d); };
+
+async function checkSignature(compact) {
+  const [p, s] = compact.split('.');
+  const jwk = await (await fetch('/keys/issuer.json')).json();
+  const key = await crypto.subtle.importKey('jwk', { kty: jwk.kty, crv: jwk.crv, x: jwk.x }, { name: 'Ed25519' }, false, ['verify']);
+  const body = b64u(p);
+  const ok = await crypto.subtle.verify({ name: 'Ed25519' }, key, b64u(s), body);
+  return ok ? JSON.parse(new TextDecoder().decode(body)) : null;
+}
+
+async function fetchStatus(certNo) {
+  const [file, rev] = await Promise.allSettled([
+    fetch(`/v/${encodeURIComponent(certNo)}.json`, { cache: 'no-store' }),
+    fetch('/revocations.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null),
+  ]);
+  const revoked = rev.status === 'fulfilled' && rev.value ? rev.value.entries[certNo] : null;
+  if (file.status === 'fulfilled' && (file.value.ok || file.value.status === 404)) {
+    const a = await file.value.json().catch(() => ({ status: 'NOT_FOUND' }));
+    if (revoked && a.status === 'VALID') return { ...a, valid: false, status: revoked.status, replacedBy: revoked.replacedBy };
+    return a;
+  }
+  if (revoked) return { certNo, valid: false, status: revoked.status, replacedBy: revoked.replacedBy };
+  return null; // status unknown
+}
+
+function showStatus(a, certNo) {
+  if (!a) return card('warn', `<b>Live status temporarily unavailable.</b><br>We could not confirm whether ${esc(certNo)} is still valid. Please retry in a minute.`);
+  if (a.status === 'VALID') return card('ok', `<b>✔ Genuine and currently valid</b><dl><dt>Certificate</dt><dd>${esc(a.certNo)}</dd><dt>Holder</dt><dd>${esc(a.holder)}</dd><dt>Course</dt><dd>${esc(a.course?.name)} (${esc(a.course?.id)})</dd><dt>Issued</dt><dd>${esc((a.issuedAt||'').slice(0,10))}</dd></dl>`);
+  if (a.status === 'REPLACED') return card('bad', `<b>✖ Replaced — not valid.</b> This certificate was corrected and replaced by <a href="#" onclick="run('${esc(a.replacedBy)}');return false">${esc(a.replacedBy)}</a>.`);
+  if (a.status === 'REVOKED') return card('bad', `<b>✖ Cancelled by the State Office — not valid.</b>`);
+  if (a.status === 'NOT_FOUND') return card('bad', `<b>✖ No certificate with number ${esc(certNo)}.</b>`);
+  return card('bad', `<b>✖ Not valid</b> (${esc(a.status)})`);
+}
+
+async function run(certNo, compact) {
+  out.innerHTML = '';
+  if (compact) {
+    try {
+      const payload = await checkSignature(compact);
+      if (!payload) { card('bad', '<b>✖ Tampered or fake QR code.</b> The signature does not match the Navodaya Skills Mission key.'); return; }
+      certNo = payload.n;
+      card('ok', `<b>✔ Authentic as issued</b> (signature verified on this device)<br>${esc(payload.nm)} · ${esc(payload.cn)} · ${esc(payload.d)}`);
+    } catch (e) { card('warn', 'Could not check the QR signature on this device: ' + esc(e.message)); }
+  }
+  if (!certNo) return;
+  certNo = certNo.trim().toUpperCase();
+  document.getElementById('n').value = certNo;
+  showStatus(await fetchStatus(certNo).catch(() => null), certNo);
+  out.insertAdjacentHTML('beforeend', `<p class="muted">Checked at ${new Date().toLocaleString()}</p>`);
+}
+window.run = run;
+document.getElementById('f').onsubmit = (e) => { e.preventDefault(); run(document.getElementById('n').value); };
+if (location.hash.length > 1) run(null, location.hash.slice(1));
+</script>
+</body>
+</html>

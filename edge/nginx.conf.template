@@ -1,0 +1,56 @@
+# Edge layer. Locally: nginx. In production: a CDN doing the same three things:
+#  1. serve precomputed verification answers as static files (no app server involved)
+#  2. cache API answers and serve them stale if the API is down (stale-if-error)
+#  3. rate-limit per IP before traffic reaches the services
+worker_processes auto;
+pid /tmp/nginx-skillpass.pid;
+events { worker_connections 4096; }
+http {
+  include ${NGINX_MIME};
+  access_log ${NGINX_LOG_DIR}/edge-access.log;
+  error_log ${NGINX_LOG_DIR}/edge-error.log warn;
+  client_body_temp_path /tmp/nginx-body; proxy_temp_path /tmp/nginx-proxy;
+  fastcgi_temp_path /tmp/nginx-fcgi; uwsgi_temp_path /tmp/nginx-uwsgi; scgi_temp_path /tmp/nginx-scgi;
+
+  limit_req_zone $binary_remote_addr zone=perip:10m rate=20r/s;
+  proxy_cache_path /tmp/nginx-cache levels=1:2 keys_zone=verify:20m max_size=1g inactive=7d use_temp_path=off;
+
+  upstream verification_api { server ${VERIFY_UPSTREAM} max_fails=1 fail_timeout=5s; keepalive 32; }
+
+  server {
+    listen ${EDGE_PORT};
+    root ${EDGE_STATIC};
+
+    location = /verify { try_files /verify.html =404; add_header Cache-Control "public, max-age=300"; }
+    location /keys/ { root ${EDGE_DATA}; add_header Cache-Control "public, max-age=3600"; }
+
+    # deny list: tiny, always fresh
+    location = /revocations.json { root ${EDGE_DATA}; add_header Cache-Control "no-cache"; }
+
+    # precomputed answers; if a file isn't published yet, ask the API (and cache that answer)
+    location ~ ^/v/(NSM-[0-9A-Z-]+)\.json$ {
+      root ${EDGE_DATA};
+      add_header Cache-Control "no-cache";
+      add_header X-Served-By "edge-file";
+      try_files $uri @api_verify;
+    }
+    location @api_verify {
+      limit_req zone=perip burst=40 nodelay;
+      rewrite ^/v/(.*)\.json$ /verify/$1 break;
+      proxy_pass http://verification_api;
+      proxy_http_version 1.1; proxy_set_header Connection "";
+      proxy_connect_timeout 1s; proxy_read_timeout 2s;
+      proxy_cache verify; proxy_cache_valid 200 404 10s;
+      proxy_cache_use_stale error timeout updating http_500 http_502 http_503 http_504;
+      proxy_cache_lock on;                       # stampede protection: one request fills the cache
+      add_header X-Served-By "api";
+      add_header X-Cache-Status $upstream_cache_status;
+    }
+
+    location /api/partner/ {
+      limit_req zone=perip burst=10 nodelay;
+      proxy_pass http://verification_api/partner/;
+      proxy_connect_timeout 1s; proxy_read_timeout 10s;
+    }
+  }
+}

@@ -1,0 +1,1 @@
+{"name":"@skillpass/certificate","type":"module","dependencies":{"@skillpass/shared":"workspace:*","pdfkit":"^0.15.0","qrcode":"^1.5.4","zod":"^3.23.0","drizzle-orm":"^0.38.0","express":"^4.21.0"}}
