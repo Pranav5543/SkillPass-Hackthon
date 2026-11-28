@@ -1,0 +1,1 @@
+{"name":"@skillpass/identity","type":"module","dependencies":{"@skillpass/shared":"workspace:*","drizzle-orm":"^0.38.0","express":"^4.21.0","zod":"^3.23.0","rate-limiter-flexible":"^5.0.0"}}

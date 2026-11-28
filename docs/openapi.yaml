@@ -116,6 +116,32 @@ paths:
   /admin/webhooks:
     get: { tags: [operations], security: [{ internal: [] }], summary: Recent webhook deliveries and their attempts, responses: { "200": { description: list } } }
 
+  /auth/login:
+    post:
+      tags: [identity]
+      summary: "Staff sign-in (via edge: /api/identity/auth/login). 5 wrong passwords lock the account for 15 min; per-IP limit 20/min."
+      requestBody: { content: { application/json: { example: { username: officer.a, password: "…" } } } }
+      responses:
+        "200": { description: "{ token (JWT, 8h), user: { username, displayName, role, centreId, districtId } }" }
+        "401": { description: "invalid_credentials (same answer for unknown user and wrong password)" }
+        "423": { description: locked }
+        "429": { description: too_many_attempts }
+  /auth/candidate/otp:
+    post: { tags: [identity], summary: "Send a 6-digit sign-in code by SMS (valid 5 min; one per 30 s per phone). Same answer whether or not the phone has certificates.", requestBody: { content: { application/json: { example: { phone: "9876543210" } } } }, responses: { "200": { description: "{ sent: true, expiresInSeconds: 300 }" }, "400": { description: invalid_phone }, "429": { description: "too_soon / too_many_attempts" }, "503": { description: sms_unavailable } } }
+  /auth/candidate/verify:
+    post: { tags: [identity], summary: "Exchange phone + code for a candidate token (1h). Codes are single-use, 5 attempts.", requestBody: { content: { application/json: { example: { phone: "9876543210", code: "123456" } } } }, responses: { "200": { description: "{ token, user: { role: CANDIDATE, phone } }" }, "401": { description: "wrong_code / code_expired" } } }
+  /auth/me:
+    get: { tags: [identity], security: [{ bearer: [] }], summary: Claims of the current token, responses: { "200": { description: principal } } }
+  /users:
+    get: { tags: [identity], security: [{ bearer: [] }], summary: List staff accounts (STATE), responses: { "200": { description: list } } }
+    post: { tags: [identity], security: [{ bearer: [] }], summary: "Create a staff account (STATE). Password ≥10 chars with letters and digits; centre users need centreId + districtId; officers need districtId.", responses: { "201": { description: user }, "400": { description: "weak_password / scope_required" }, "409": { description: username taken } } }
+  /users/{id}:
+    patch: { tags: [identity], security: [{ bearer: [] }], summary: "Enable/disable, unlock, or reset password (STATE)", requestBody: { content: { application/json: { example: { active: false } } } }, responses: { "200": { description: user } } }
+  /auth/events:
+    get: { tags: [identity], security: [{ bearer: [] }], summary: Sign-in log, last 100 (STATE), responses: { "200": { description: list } } }
+  /directory/officers:
+    get: { tags: [identity], security: [{ bearer: [] }], summary: Active district officers, for hand-overs (DISTRICT_OFFICER, STATE), responses: { "200": { description: list } } }
+
   /courses:
     get: { tags: [batch-workflow], summary: List courses, responses: { "200": { description: list } } }
   /courses/{id}/rules:

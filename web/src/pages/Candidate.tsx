@@ -1,22 +1,17 @@
 import { useState } from 'react';
-import { API, call, get, fmt } from '../api';
+import { API, call, get, fmt, type Auth } from '../api';
 import { usePoll } from '../hooks';
 import { Act, Badge, Card, Empty, Notice } from '../ui';
 
-export function Candidate() {
-  const { data: people } = usePoll(() => get(`${API.cert}/dev/candidates`), 5000);
-  const [ref, setRef] = useState('');
-  const { data: token } = usePoll(async () => (ref ? (await get(`${API.batch}/dev/candidate-token/${ref}`)).token : null), 600000, [ref]);
-  const { data: mine, refresh } = usePoll(async () => (token ? get(`${API.cert}/my/certificates`, token) : null), 3000, [token]);
+export function Candidate({ auth }: { auth: Auth }) {
+  const token = auth.token;
+  const { data: mine, refresh } = usePoll(() => get(`${API.cert}/my/certificates`, token), 3000, [token]);
   return (
     <div className="layout">
       <aside className="stack">
-        <Card title="Sign in as a candidate">
-          <p className="small muted">Demo stand-in for phone + OTP login.</p>
-          <select value={ref} onChange={(e) => setRef(e.target.value)} className="full">
-            <option value="">Choose a candidate…</option>
-            {(people ?? []).map((p: any) => <option key={p.candidate_ref} value={p.candidate_ref}>{p.name} · {p.candidate_ref}</option>)}
-          </select>
+        <Card title="Signed in with your phone">
+          <p>{auth.user.phone}</p>
+          <p className="small muted">You see every certificate issued to this number. Sign-ins last one hour.</p>
         </Card>
         {mine?.corrections?.length > 0 && (
           <Card title="My correction requests">
@@ -24,8 +19,8 @@ export function Candidate() {
           </Card>)}
       </aside>
       <main className="stack">
-        {!token ? <Card><Empty>Pick a candidate to see their certificates as they would on their phone.</Empty></Card>
-          : !mine?.certificates?.length ? <Card><Empty>No certificates yet.</Empty></Card>
+        {!mine ? <Card><Empty>Loading…</Empty></Card>
+          : !mine.certificates?.length ? <Card><Empty>No certificates have been issued to this number yet.</Empty></Card>
           : mine.certificates.map((c: any) => <CertCard key={c.cert_no} c={c} token={token} onChange={refresh} />)}
       </main>
     </div>
@@ -33,7 +28,7 @@ export function Candidate() {
 }
 
 function CertCard({ c, token, onChange }: { c: any; token: string; onChange: () => void }) {
-  const { data: notif } = usePoll(() => get(`${API.notify}/notifications/${c.cert_no}`).catch(() => null), 3000, [c.cert_no]);
+  const { data: notif } = usePoll(() => get(`${API.notify}/notifications/${c.cert_no}`, token).catch(() => null), 3000, [c.cert_no]);
   const [name, setName] = useState(c.name);
   const [why, setWhy] = useState('');
   const [msg, setMsg] = useState<string | null>(null);

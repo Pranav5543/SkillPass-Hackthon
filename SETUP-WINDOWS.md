@@ -30,7 +30,21 @@ You need **Docker Desktop** and nothing else. Postgres, Redis, nginx, Node and t
    .\check.ps1
    ```
    If Windows refuses to run the script: `powershell -ExecutionPolicy Bypass -File .\check.ps1`
-4. Open **http://localhost:8080** in your browser and start with the **"Start here"** tab.
+4. Open **http://localhost:8080** in your browser and **sign in**:
+
+   | Account | Role |
+   |---|---|
+   | `centre.hyd` / `centre.wgl` | Training centres (Hyderabad / Warangal) |
+   | `officer.a`, `officer.b` | District officers, Hyderabad (2 must approve) |
+   | `officer.c` | District officer, Warangal |
+   | `quality` | Quality team |
+   | `state.admin` | State Office: final approval, rules, users, System panel |
+
+   The password for all of them is **`SkillPass@2026`**.
+   - **Candidates:** use **Candidate sign-in** with a mobile number (State office → Certificates shows them). Read the code from the simulated phone under the form.
+   - **Verify a certificate** needs no sign-in.
+   - The **Demo guide** tab says which account to use for each step.
+   - **To show two officers at once**, use a normal window for `officer.a` and a private/InPrivate window for `officer.b`.
 
 ## 3. Showing failures during the demo
 
@@ -44,7 +58,7 @@ Run these in PowerShell, in the project folder:
 | WhatsApp / SMS / partner failures | **System** tab → sliders and switches |
 | See what a service is doing | `docker compose logs certificate --tail 50 -f` (Ctrl+C to stop following) |
 
-The **System** tab shows every service's status live (green or red) and the exact stop command for each one.
+The **System** tab (signed in as `state.admin`) shows every service's status live (green or red) and the exact stop command for each one.
 
 ## 4. Run the automated tests (optional)
 

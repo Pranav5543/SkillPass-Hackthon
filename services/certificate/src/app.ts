@@ -5,6 +5,9 @@ import { z } from 'zod';
 import { createApp, errorHandler, ah, HttpError, requireAuth, requireInternal, principal, traceId, appendEvent, makeEvent, EventTypes, rowToEnvelope, checkHmacToken, hmacToken, type Db } from '@skillpass/shared';
 import { issueCertificate, newCertNo, type IssuerCtx } from './issuer.ts';
 
+/** A candidate owns a certificate issued to the phone they proved with an SMS code (or, for service tokens, their candidate ref). */
+const ownsCertificate = (p: { sub: string; phone?: string }, c: any) => (p.phone ? c.phone === p.phone : c.candidate_ref === p.sub);
+
 export function buildApp(db: Db, ctx: IssuerCtx) {
   const app = createApp();
 
@@ -36,7 +39,7 @@ export function buildApp(db: Db, ctx: IssuerCtx) {
     const b = z.object({ name: z.string().trim().min(2).max(100).regex(/^[\p{L} .'-]+$/u), reason: z.string().min(5).max(500) }).parse(req.body);
     const c: any = (await db.execute(sql`select * from certificates where cert_no = ${req.params.certNo}`)).rows[0];
     // Same answer for "not found" and "not yours" so the endpoint can't be used to probe numbers.
-    if (!c || c.candidate_ref !== principal(req).sub) throw new HttpError(404, 'not_found', 'certificate not found');
+    if (!c || !ownsCertificate(principal(req), c)) throw new HttpError(404, 'not_found', 'certificate not found');
     if (c.status !== 'VALID') throw new HttpError(409, 'not_valid', `certificate is ${c.status}`);
     const row = await db.transaction(async (tx) => {
       const r: any = (await tx.execute(sql`insert into corrections (cert_no, requested_name, reason, requested_by) values (${c.cert_no}, ${b.name}, ${b.reason}, ${principal(req).sub}) returning *`)).rows[0];
@@ -100,13 +103,13 @@ export function buildApp(db: Db, ctx: IssuerCtx) {
   }));
 
   const publicBase = process.env.PUBLIC_BASE_URL ?? 'http://localhost:8080/api/cert';
-  /** Candidate: my certificates, with download link, verify link (the QR) and correction requests. */
+  /** Candidate (logged in with phone + SMS code): every certificate issued to that phone number. */
   app.get('/my/certificates', requireAuth('CANDIDATE'), ah(async (req, res) => {
-    const ref = principal(req).sub;
-    const certs = (await db.execute(sql`select cert_no, name, course_id, course_name, status, replaced_by, replaces, issued_at, qr from certificates where candidate_ref = ${ref} order by issued_at desc`)).rows as any[];
-    const corrections = (await db.execute(sql`select * from corrections where requested_by = ${ref} order by created_at desc`)).rows;
+    const phone = principal(req).phone ?? '';
+    const certs = (await db.execute(sql`select cert_no, name, course_id, course_name, status, replaced_by, replaces, issued_at, qr from certificates where phone = ${phone} order by issued_at desc`)).rows as any[];
+    const corrections = (await db.execute(sql`select c.* from corrections c join certificates x on x.cert_no = c.cert_no where x.phone = ${phone} order by c.created_at desc`)).rows;
     res.json({
-      candidateRef: ref,
+      phone,
       certificates: certs.map((c) => ({ ...c, qr: undefined,
         downloadUrl: `${publicBase}/certificates/${c.cert_no}/pdf?t=${hmacToken(c.cert_no, ctx.downloadSecret, 3600)}`,
         verifyUrl: `${ctx.verifyUrl}#${c.qr}` })),
@@ -114,7 +117,7 @@ export function buildApp(db: Db, ctx: IssuerCtx) {
     });
   }));
 
-  if (process.env.DEMO_MODE !== 'false') {
+  if (process.env.DEMO_MODE === 'true') {
     app.get('/dev/candidates', ah(async (_req, res) => {
       res.json((await db.execute(sql`select distinct on (candidate_ref) candidate_ref, name, course_name, issued_at from certificates order by candidate_ref, issued_at desc limit 200`)).rows
         .sort((a: any, b: any) => +new Date(b.issued_at) - +new Date(a.issued_at)).slice(0, 30));
@@ -124,7 +127,7 @@ export function buildApp(db: Db, ctx: IssuerCtx) {
   app.get('/certificates/:certNo', requireAuth('STATE', 'CANDIDATE'), ah(async (req, res) => {
     const c: any = (await db.execute(sql`select * from certificates where cert_no = ${req.params.certNo}`)).rows[0];
     const p = principal(req);
-    if (!c || (p.role === 'CANDIDATE' && c.candidate_ref !== p.sub)) throw new HttpError(404, 'not_found', 'certificate not found');
+    if (!c || (p.role === 'CANDIDATE' && !ownsCertificate(p, c))) throw new HttpError(404, 'not_found', 'certificate not found');
     const history = (await db.execute(sql`select * from events where aggregate_id = ${c.cert_no} order by id`)).rows.map(rowToEnvelope);
     res.json({ ...c, history });
   }));

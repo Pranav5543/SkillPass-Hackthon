@@ -1,15 +1,18 @@
 import { useState } from 'react';
-import { API, call, get, fmt, short, type Session } from './api';
+import { API, call, get, fmt, short, type Auth } from './api';
 import { usePoll } from './hooks';
 import { Act, Badge, Card, Empty, Notice } from './ui';
 
 type Role = 'CENTRE' | 'DISTRICT_OFFICER' | 'QUALITY' | 'STATE';
 const STAGE_ROLE: Record<string, Role> = { DISTRICT: 'DISTRICT_OFFICER', QUALITY: 'QUALITY', STATE: 'STATE' };
 
-export function BatchDetail({ id, token, role, session, me, children }: { id: string; token: string; role: Role; session: Session; me?: string; children?: React.ReactNode }) {
+export function BatchDetail({ id, auth, children }: { id: string; auth: Auth; children?: React.ReactNode }) {
+  const token = auth.token;
+  const role = auth.user.role as Role;
   const { data: b, refresh } = usePoll(() => get(`${API.batch}/batches/${id}`, token), 2500, [id, token]);
   const { data: timeline } = usePoll(() => get(`${API.batch}/batches/${id}/timeline`, token), 3000, [id, token]);
-  const { data: issuance } = usePoll(async () => (b?.status === 'APPROVED' ? get(`${API.cert}/batches/${id}/issuance`, session.tokens.state) : null), 2000, [id, b?.status]);
+  const { data: issuance } = usePoll(async () => (b?.status === 'APPROVED' && ['CENTRE', 'STATE'].includes(role) ? get(`${API.cert}/batches/${id}/issuance`, token) : null), 2000, [id, b?.status]);
+  const { data: officers } = usePoll(async () => (role === 'DISTRICT_OFFICER' ? get(`${API.identity}/directory/officers`, token) : []), 60000, [token]);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'bad' | 'info'; text: string } | null>(null);
   const [reason, setReason] = useState('');
   const [onBehalfOf, setOnBehalfOf] = useState('');
@@ -48,7 +51,8 @@ export function BatchDetail({ id, token, role, session, me, children }: { id: st
             <input className="grow" placeholder="Reason (required to reject or send back)" value={reason} onChange={(e) => setReason(e.target.value)} />
             {role === 'DISTRICT_OFFICER' && (
               <select value={onBehalfOf} onChange={(e) => setOnBehalfOf(e.target.value)} title="Use an active hand-over">
-                <option value="">Acting as myself</option><option value="officer-a">On behalf of officer-a</option><option value="officer-b">On behalf of officer-b</option>
+                <option value="">Acting as myself</option>
+                {(officers ?? []).filter((o: any) => o.district_id === b.district_id && o.username !== auth.user.username).map((o: any) => <option key={o.username} value={o.username}>On behalf of {o.display_name} (needs their active hand-over)</option>)}
               </select>
             )}
           </div>
@@ -56,13 +60,11 @@ export function BatchDetail({ id, token, role, session, me, children }: { id: st
             <Act label="Approve" run={() => decide('APPROVE')} onResult={report} />
             <Act label="Send back" kind="ghost" run={() => decide('SEND_BACK')} onResult={report} />
             <Act label="Reject" kind="danger" run={() => decide('REJECT')} onResult={report} confirm="Reject this batch?" />
-            {b.stage === 'DISTRICT' && (
-              <Act label="⚡ Officer A + B approve at the same instant" kind="ghost" run={async () => {
-                const rs = await Promise.allSettled(['officerA', 'officerB'].map((k) => call('POST', `${API.batch}/batches/${id}/decision`, { token: (session.tokens as any)[k], body: { decision: 'APPROVE' } })));
-                const say = (d: any) => d.approvals ? `vote counted (${d.approvals} of ${d.needed})` : d.stage ? `quorum reached → batch moved to ${d.stage}` : d.status;
-                return rs.map((r, i) => `Officer ${i ? 'B' : 'A'}: ${r.status === 'fulfilled' ? say(r.value.data) : `refused (${(r.reason as any).body?.error})`}`).join(' · ');
-              }} onResult={(r, e) => { setMsg(e ? { kind: 'bad', text: e.message } : { kind: 'info', text: `${r}. Both clicked at the same instant; the timeline below shows the stage advanced exactly once.` }); refresh(); }} />
-            )}
+            <Act label="⚡ Approve twice at the same instant" kind="ghost" run={async () => {
+              const rs = await Promise.allSettled([1, 2].map(() => decide('APPROVE')));
+              const say = (d: any) => d.approvals ? `counted (${d.approvals} of ${d.needed})` : d.stage ? `counted, batch moved to ${d.stage}` : d.status;
+              return rs.map((r, i) => `Click ${i + 1}: ${r.status === 'fulfilled' ? say(r.value.data) : `refused (${(r.reason as any).body?.error})`}`).join(' · ');
+            }} onResult={(r, e) => { setMsg(e ? { kind: 'bad', text: e.message } : { kind: 'info', text: `${r}. Two simultaneous clicks; exactly one counted (row lock + unique vote per person).` }); refresh(); }} />
           </div>
           {msg && <Notice kind={msg.kind} onClose={() => setMsg(null)}>{msg.text}</Notice>}
         </Card>

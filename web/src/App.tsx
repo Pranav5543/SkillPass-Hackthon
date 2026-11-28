@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { API, get, type Session } from './api';
+import { loadAuth, saveAuth, ROLE_LABEL, type Auth, type Role } from './api';
+import { Login } from './pages/Login';
 import { Centre } from './pages/Centre';
 import { Officer } from './pages/Officer';
 import { State } from './pages/State';
@@ -8,56 +9,58 @@ import { Verify } from './pages/Verify';
 import { System, useHealth } from './pages/System';
 import { Guide } from './pages/Guide';
 
-const TABS = [
-  { id: 'guide', label: 'Start here' },
-  { id: 'centre', label: 'Training centre' },
-  { id: 'officerA', label: 'Officer A' },
-  { id: 'officerB', label: 'Officer B' },
-  { id: 'officerC', label: 'Officer C (Warangal)' },
-  { id: 'quality', label: 'Quality team' },
-  { id: 'state', label: 'State office' },
-  { id: 'candidate', label: 'Candidate' },
-  { id: 'verify', label: 'Verify & partners' },
-  { id: 'system', label: 'System' },
-] as const;
-type TabId = typeof TABS[number]['id'];
+type TabId = 'work' | 'system' | 'verify' | 'guide' | 'login';
+/** What each role may open. The APIs enforce the same rules; hiding tabs is only for convenience. */
+const TABS_FOR: Record<Role, { id: TabId; label: string }[]> = {
+  CENTRE: [{ id: 'work', label: 'My batches' }],
+  DISTRICT_OFFICER: [{ id: 'work', label: 'My review queue' }],
+  QUALITY: [{ id: 'work', label: 'Quality review' }],
+  STATE: [{ id: 'work', label: 'State office' }, { id: 'system', label: 'System' }],
+  CANDIDATE: [{ id: 'work', label: 'My certificates' }],
+};
 
 export function App() {
-  const [session, setSession] = useState<Session | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [tab, setTab] = useState<TabId>(() => (localStorage.getItem('sp-tab') as TabId) || 'guide');
+  const [auth, setAuth] = useState<Auth | null>(loadAuth);
+  const [tab, setTab] = useState<TabId>(auth ? 'work' : 'login');
   const { data: health } = useHealth();
-  useEffect(() => { try { localStorage.setItem('sp-tab', tab); } catch { /* ignore */ } }, [tab]);
+  useEffect(() => { saveAuth(auth); }, [auth]);
   useEffect(() => {
-    let stop = false;
-    const load = () => get(`${API.batch}/dev/session`).then((s) => !stop && setSession(s)).catch((e) => { if (!stop) { setErr(e.message); setTimeout(load, 2000); } });
-    load();
-    return () => { stop = true; };
+    const out = () => { setAuth(null); setTab('login'); };
+    window.addEventListener('skillpass-logout', out);
+    return () => window.removeEventListener('skillpass-logout', out);
   }, []);
+  const role = auth?.user.role;
+  const tabs = [...(role ? TABS_FOR[role] : [{ id: 'login' as TabId, label: 'Sign in' }]), { id: 'verify' as TabId, label: 'Verify a certificate' }, { id: 'guide' as TabId, label: 'Demo guide' }];
 
   return (
     <div className="app">
       <header className="top">
         <div className="brand"><span className="logo">SP</span><div><b>SkillPass</b><div className="small">Navodaya Skills Mission · certificate issuance & verification</div></div></div>
-        <div className="health">{(health ?? []).map((s) => <span key={s.name} title={`${s.name}: ${s.up ? 'up' : 'down'}`} className={`dot ${s.up ? 'up' : 'down'}`}>{s.name.split(' ')[0]}</span>)}</div>
+        <div className="row wrap">
+          <div className="health">{(health ?? []).map((s) => <span key={s.name} title={`${s.name}: ${s.up ? 'up' : 'down'}`} className={`dot ${s.up ? 'up' : 'down'}`}>{s.name.split(' ')[0]}</span>)}</div>
+          {auth && (
+            <div className="who">
+              <span>{auth.user.displayName ?? auth.user.phone}<span className="small"> · {ROLE_LABEL[auth.user.role]}{auth.user.districtId ? ` · ${auth.user.districtId}` : ''}</span></span>
+              <button className="btn ghost small" onClick={() => { setAuth(null); setTab('login'); }}>Sign out</button>
+            </div>)}
+        </div>
       </header>
-      <nav className="tabs">{TABS.map((t) => <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>{t.label}</button>)}</nav>
+      <nav className="tabs">{tabs.map((t) => <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>{t.label}</button>)}</nav>
       <div className="content">
-        {!session ? <div className="card"><p>{err ? `Waiting for batch-workflow service… (${err})` : 'Connecting…'}</p></div> : (
+        {tab === 'login' && !auth && <Login onLogin={(a) => { setAuth(a); setTab('work'); }} />}
+        {tab === 'verify' && <Verify auth={auth} />}
+        {tab === 'guide' && <Guide />}
+        {auth && tab === 'work' && (
           <>
-            {tab === 'guide' && <Guide go={(t) => setTab(t as TabId)} />}
-            {tab === 'centre' && <Centre session={session} />}
-            {tab === 'officerA' && <Officer key="a" session={session} tokenKey="officerA" role="DISTRICT_OFFICER" title="Officer A (Hyderabad)" />}
-            {tab === 'officerB' && <Officer key="b" session={session} tokenKey="officerB" role="DISTRICT_OFFICER" title="Officer B (Hyderabad)" />}
-            {tab === 'officerC' && <Officer key="c" session={session} tokenKey="officerC" role="DISTRICT_OFFICER" title="Officer C (Warangal)" />}
-            {tab === 'quality' && <Officer key="q" session={session} tokenKey="quality" role="QUALITY" title="Quality team" />}
-            {tab === 'state' && <State session={session} />}
-            {tab === 'candidate' && <Candidate />}
-            {tab === 'verify' && <Verify session={session} />}
-            {tab === 'system' && <System session={session} />}
+            {role === 'CENTRE' && <Centre auth={auth} />}
+            {role === 'DISTRICT_OFFICER' && <Officer auth={auth} />}
+            {role === 'QUALITY' && <Officer auth={auth} />}
+            {role === 'STATE' && <State auth={auth} />}
+            {role === 'CANDIDATE' && <Candidate auth={auth} />}
           </>)}
+        {auth && tab === 'system' && role === 'STATE' && <System auth={auth} />}
       </div>
-      <footer className="foot small muted">Demo mode: each tab acts as a different signed-in user. Screens refresh every 2–3 s.</footer>
+      <footer className="foot small muted">Signed-in sessions end when you close the browser tab. Screens refresh every 2–3 s.</footer>
     </div>
   );
 }

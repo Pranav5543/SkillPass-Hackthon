@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { API, call, get, type Session } from '../api';
+import { API, call, get, type Auth } from '../api';
 import { Act, Badge, Card, Empty, Notice } from '../ui';
 
-export function Verify({ session }: { session: Session }) {
+export function Verify({ auth }: { auth: Auth | null }) {
+  const [apiKey, setApiKey] = useState('');
   const [no, setNo] = useState('');
   const [edge, setEdge] = useState<any>(null);
   const [api, setApi] = useState<any>(null);
@@ -26,19 +27,20 @@ export function Verify({ session }: { session: Session }) {
         </Card>
       </div>
       <Card title="Partner job portals: bulk check (API key)">
-        <p className="small muted">Up to 1,000 numbers per request. Budget is counted per certificate, not per request; over budget → 429 with Retry-After.</p>
+        <p className="small muted">For partner job portals with an API key issued by the State Office. Up to 1,000 numbers per request; the budget counts certificates, not requests (over budget → 429 + Retry-After). Demo key: <code>pk_demo_jobportal_0123456789abcdef</code></p>
+        <input placeholder="Partner API key" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
         <div className="row">
           <Act label="Fill with 1,000 numbers" kind="ghost" run={async () => {
-            const certs = await get(`${API.cert}/certificates`, session.tokens.state);
-            const real = certs.map((c: any) => c.cert_no);
+            const typed = nums.split(/\s+/).filter(Boolean);
+            const real = auth?.user.role === 'STATE' ? (await get(`${API.cert}/certificates`, auth.token)).map((c: any) => c.cert_no) : typed;
             setNums([...real, ...Array.from({ length: Math.max(0, 1000 - real.length) }, (_, i) => `NSM-26-ZZZZ-${String(i).padStart(4, '0')}`)].slice(0, 1000).join('\n'));
           }} />
         </div>
         <textarea rows={6} value={nums} onChange={(e) => setNums(e.target.value)} placeholder="one certificate number per line" />
-        <Act label="Send request" run={async () => {
+        <Act label="Send request" disabled={!apiKey} run={async () => {
           const certNos = nums.split(/\s+/).filter(Boolean);
           try {
-            const r = await call('POST', '/api/partner/verify', { body: { certNos }, headers: { 'x-api-key': session.partnerKey } });
+            const r = await call('POST', '/api/partner/verify', { body: { certNos }, headers: { 'x-api-key': apiKey } });
             return { ok: true, data: r.data, remaining: r.headers.get('x-ratelimit-remaining'), limit: r.headers.get('x-ratelimit-limit') };
           } catch (e: any) { return { ok: false, status: e.status, body: e.body }; }
         }} onResult={setBulk} />

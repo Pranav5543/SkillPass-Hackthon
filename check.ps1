@@ -9,6 +9,7 @@ Write-Host "[OK] Docker engine $docker" -ForegroundColor Green
 
 $checks = @(
   @{ Name = "Web app (edge)";        Url = "http://localhost:8080/" },
+  @{ Name = "identity (sign-in)";    Url = "http://localhost:8080/api/identity/health" },
   @{ Name = "batch-workflow";        Url = "http://localhost:8080/api/batch/health" },
   @{ Name = "certificate";           Url = "http://localhost:8080/api/cert/health" },
   @{ Name = "verification-api";      Url = "http://localhost:8080/api/verify/health" },
@@ -30,5 +31,5 @@ try {
 Write-Host ""
 docker compose ps --format "table {{.Service}}\t{{.State}}\t{{.Status}}"
 Write-Host ""
-if ($allUp) { Write-Host "Everything is up. Open http://localhost:8080" -ForegroundColor Green }
+if ($allUp) { Write-Host "Everything is up. Open http://localhost:8080 and sign in (e.g. state.admin / SkillPass@2026)" -ForegroundColor Green }
 else { Write-Host "Not ready yet. First start can take a few minutes; run .\check.ps1 again. If something keeps failing: docker compose logs <service> --tail 50" -ForegroundColor Yellow }

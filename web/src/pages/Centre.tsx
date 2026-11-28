@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { API, call, get, fmt, short, type Session } from '../api';
+import { API, call, get, fmt, short, type Auth } from '../api';
 import { usePoll } from '../hooks';
 import { Act, Badge, Card, Empty, Notice } from '../ui';
 import { BatchDetail } from '../BatchDetail';
@@ -13,8 +13,8 @@ function sampleCsv(n: number, withErrors: boolean) {
   return rows.join('\n');
 }
 
-export function Centre({ session }: { session: Session }) {
-  const token = session.tokens.centre;
+export function Centre({ auth }: { auth: Auth }) {
+  const token = auth.token;
   const { data: batches, refresh } = usePoll(() => get(`${API.batch}/batches`, token), 3000);
   const { data: courses } = usePoll(() => get(`${API.batch}/courses`), 60000);
   const [selected, setSelected] = useState<string | null>(null);
@@ -33,7 +33,7 @@ export function Centre({ session }: { session: Session }) {
             <Act label="Create" run={() => call('POST', `${API.batch}/batches`, { token, body: { courseId: course } })} onResult={(r) => { if (r) { setSelected(r.data.id); setResult(null); setCsv(''); refresh(); } }} />
           </div>
         </Card>
-        <Card title="My batches">
+        <Card title={`${auth.user.displayName ?? 'My'} batches`}>
           {!batches?.length ? <Empty>No batches yet.</Empty> : (
             <ul className="list">{batches.map((b: any) => (
               <li key={b.id} className={b.id === selected ? 'active' : ''} onClick={() => { setSelected(b.id); setResult(null); }}>
@@ -44,7 +44,7 @@ export function Centre({ session }: { session: Session }) {
       </aside>
       <main>
         {!selected ? <Card><Empty>Create a batch or pick one on the left.</Empty></Card> : (
-          <BatchDetail id={selected} token={token} role="CENTRE" session={session}>
+          <BatchDetail id={selected} auth={auth}>
             {editable && (
               <Card title="Upload candidates (spreadsheet as CSV)" actions={<>
                 <button className="btn ghost" onClick={() => setCsv(sampleCsv(20, false))}>Sample: 20 rows</button>

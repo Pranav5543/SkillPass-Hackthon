@@ -29,6 +29,7 @@ http {
     set $verify  "${VERIFY_UPSTREAM}";
     set $notify  "${NOTIFY_UPSTREAM}";
     set $mocks   "${MOCKS_UPSTREAM}";
+    set $identity "${IDENTITY_UPSTREAM}";
     proxy_connect_timeout 2s; proxy_read_timeout 15s;
     proxy_set_header X-Trace-Id $request_id;
 
@@ -65,6 +66,7 @@ http {
     location /api/cert/   { rewrite ^/api/cert/(.*)$   /$1 break; proxy_pass http://$cert; }
     location /api/verify/ { rewrite ^/api/verify/(.*)$ /$1 break; proxy_pass http://$verify; }
     location /api/notify/ { rewrite ^/api/notify/(.*)$ /$1 break; proxy_pass http://$notify; }
+    location /api/identity/ { limit_req zone=perip burst=20 nodelay; rewrite ^/api/identity/(.*)$ /$1 break; proxy_pass http://$identity; proxy_set_header X-Forwarded-For $remote_addr; }
     location /api/mocks/  { rewrite ^/api/mocks/(.*)$  /$1 break; proxy_pass http://$mocks; }
   }
 }

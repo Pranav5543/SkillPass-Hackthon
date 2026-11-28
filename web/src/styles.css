@@ -56,3 +56,14 @@ th { font-size: 11px; text-transform: uppercase; color: var(--muted); font-weigh
 details summary { cursor: pointer; color: var(--brand); }
 
 .card .row > select { flex: 1; min-width: 0; }
+.login-wrap { display: grid; grid-template-columns: minmax(320px, 420px) minmax(300px, 460px); gap: 24px; justify-content: center; align-items: start; padding-top: 24px; }
+@media (max-width: 900px) { .login-wrap { grid-template-columns: 1fr; } }
+.login { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 22px; display: flex; flex-direction: column; gap: 14px; }
+.segmented { display: flex; background: #eef1f5; border-radius: 8px; padding: 3px; }
+.segmented button { flex: 1; border: 0; background: none; padding: 8px; border-radius: 6px; cursor: pointer; font: inherit; color: var(--muted); }
+.segmented button.on { background: #fff; color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.phone-sim { border: 1px dashed #b9c8de; border-radius: 10px; padding: 10px; background: #f8fafd; }
+.sms { background: #e7f0ff; border-radius: 10px; padding: 8px 10px; margin-top: 6px; }
+.who { display: flex; align-items: center; gap: 10px; color: #fff; } .who span.small { color: #b9c7da; } .who .btn { color: var(--ink); }
+.btn.small { padding: 4px 9px; font-size: 12px; }
+.center { text-align: center; }

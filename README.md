@@ -9,13 +9,25 @@ Built for the Navodaya Skills Mission brief. The system decides who qualifies, g
 ```bash
 docker compose up --build -d     # first run 5–10 min, then ~30 s
 ```
-Open **http://localhost:8080** and start with the **Start here** tab. On Windows, follow [SETUP-WINDOWS.md](SETUP-WINDOWS.md) and run `.\check.ps1` to confirm everything is up.
+Open **http://localhost:8080** and sign in. On Windows, follow [SETUP-WINDOWS.md](SETUP-WINDOWS.md) and run `.\check.ps1` to confirm everything is up.
 
-| Verification during an outage | System panel |
+**Who can sign in:**
+- **Staff** use a username and password. Demo accounts (all with password `SkillPass@2026`): `centre.hyd`, `centre.wgl`, `officer.a`, `officer.b`, `officer.c`, `quality`, `state.admin`.
+- **Candidates** use their mobile number and a 6-digit code sent by SMS.
+- **Employers and the public** verify certificates with **no sign-in**, as the brief requires.
+
+Each person sees only their own screens, and every API checks the same rules. The **Demo guide** tab lists which account to use for each step.
+
+| Sign-in | Verification during an outage |
 |---|---|
-| ![](docs/screenshots/verification-during-outage.png) | ![](docs/screenshots/system-panel.png) |
+| ![](docs/screenshots/sign-in.png) | ![](docs/screenshots/verification-during-outage.png) |
+| **State Office: who can sign in** | **System panel** |
+| ![](docs/screenshots/state-users.png) | ![](docs/screenshots/system-panel.png) |
 
-Every role has its own tab (centre, three officers, quality team, state office, candidate, employers/partners), plus a **System** tab. The System tab shows live service health, lets you break WhatsApp, SMS or the partner portal, lists the partner webhooks we sent, and runs a rebuild from events.
+The **State Office** also gets:
+- **Users:** add, disable, unlock or reset staff accounts.
+- **Sign-in log.**
+- A **System** tab: live service health, switches to break WhatsApp, SMS or the partner portal, the partner webhooks we sent, and rebuild from events.
 
 **Contents:**
 1. Requirements note
@@ -84,7 +96,7 @@ The brief says *depth beats breadth*. I built the **spine of the system end to e
 | 37 automated tests (unit plus integration, including crash and outage tests) | ✅ All passing |
 | React (Vite) app: a tab per role, a guided demo, a System panel (health, chaos switches, webhooks, rebuild) | ✅ Built (`web/`), served by the edge on one URL |
 | Live updates in the browser | 🟡 Screens poll every 2–3 s. Server-sent events (a gateway consuming the same streams) are designed, not built. |
-| Identity service, candidate OTP login | 🟡 Stubbed with signed JWTs per role |
+| Identity: staff sign-in (scrypt, lockout after 5 failures, per-IP limits), candidate sign-in by phone + SMS code (hashed, 5 min, 5 tries, single use), user management, sign-in log; role- and scope-restricted screens and APIs | ✅ Built |
 | OpenTelemetry/Jaeger tracing | 🟡 Trace IDs flow through HTTP, events and logs; exporter not wired |
 
 ---
@@ -100,7 +112,8 @@ flowchart LR
     VP[verify page<br/>offline signature check]; VF[/v/&lt;certNo&gt;.json<br/>precomputed answers/]; RL[/revocations.json<br/>deny list/]
   end
   subgraph Write["Write side"]
-    BW[batch-workflow<br/>rules · upload · approvals · SLA]
+    ID[identity<br/>staff + candidate sign-in · JWT]
+  BW[batch-workflow<br/>rules · upload · approvals · SLA]
     CS[certificate<br/>issuance workers · revoke · corrections]
   end
   subgraph Read["Read side (fails independently)"]
@@ -108,6 +121,7 @@ flowchart LR
   end
   NS[notification<br/>WhatsApp → SMS]
   BUS[(Redis Streams<br/>events.batch · events.certificate)]
+  C & O & K -. sign in .-> ID
   C & O --> BW
   O --> CS
   BW -- outbox --> BUS
@@ -145,6 +159,7 @@ Each service owns its own database: `skillpass_batch`, `skillpass_cert`, `skillp
 
 | Service | Owns | Why it is its own service |
 |---|---|---|
+| **identity** | staff accounts (scrypt-hashed passwords, lockout), candidate one-time codes, sign-in log | Who you are. It issues signed JWTs (role + centre/district scope) that every other service checks **locally**. No service calls identity per request, so an identity outage never touches signed-in users or public verification. |
 | **batch-workflow** | courses, rule versions, batches, candidates, approvals, delegations | Rules and eligibility are read constantly during upload and review, so splitting rules out would add a network hop for nothing. The approval workflow is "the part that handles approvals" from moment 6, and it must be able to go down without touching verification. |
 | **certificate** | certificates, issuance jobs, corrections, **the certificate event log** | The single source of truth for "what certificates exist and their status". Heavy, bursty work (PDFs) scales separately from approvals. |
 | **verification** (api / projector / webhooks) | read model, partners, partner checks, webhook deliveries | Has to survive everything else failing, so it has **no synchronous dependency** on any other service. It runs as three processes so the API, projection and webhook delivery fail and scale separately. |
@@ -327,7 +342,9 @@ Claude (Anthropic) was used throughout: to design the architecture, write most o
 
 **Honest gaps:**
 - **The UI polls every 2–3 s rather than receiving pushed updates.** The plan is a gateway that consumes the same streams and pushes to role-scoped SSE channels.
-- **Auth is stubbed.** In demo mode (`DEMO_MODE=true`), `GET /dev/session` hands the UI one signed token per role, and the System tab sends the internal operator token from the browser. Production would use an identity service with OTP and keep operator endpoints off the public edge.
+- **Tokens are HS256 with a shared secret.** Production: RS256/EdDSA signed by identity with keys in KMS, published as JWKS, plus short-lived access tokens with refresh tokens and server-side revocation. Sign-out today just forgets the token in the browser; a token stays valid until it expires (8h staff, 1h candidate).
+- **Demo staff accounts with a shared password** are seeded on first start (`SEED_DEMO_USERS=false` turns this off). No password reset by email or forced change on first sign-in yet.
+- **The simulated phone inbox** (`/api/mocks/phones/...`) shows the SMS sign-in codes so the demo works without a real phone. It's a stand-in for the handset and must not exist in production.
 - **Inside Docker, the test suite skips the tests that kill processes** (worker crash, outages), because a container can't stop its siblings. Those tests run in native mode, and the same failures are shown live with `docker compose stop/kill` (SETUP-WINDOWS.md §3).
 - **Redis Streams durability.** A Redis failover can lose the last ~1s of stream entries *after* they were marked published. Read models can be rebuilt, but notification and issuance consumers would miss them. Fix: a reconciler comparing the outbox with consumer inboxes, or Kafka/Redpanda in production (DEPLOYMENT.md).
 - **Edge publisher writes local files.** In production it writes to object storage and purges the CDN; a single writer per region avoids races on `revocations.json`.
@@ -339,7 +356,7 @@ Claude (Anthropic) was used throughout: to design the architecture, write most o
 **Next steps, in order:**
 1. React UI on the existing APIs.
 2. SSE gateway.
-3. An identity service with OTP.
+3. Asymmetric token signing (JWKS), refresh tokens and server-side sign-out.
 4. OpenTelemetry export.
 5. An outbox/inbox reconciler.
 6. A k6 load test in CI.

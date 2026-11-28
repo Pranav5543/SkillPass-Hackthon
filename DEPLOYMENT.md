@@ -61,6 +61,7 @@ flowchart TB
 | Postgres | **RDS Multi-AZ**, one instance per bounded context. The verification DB gets 2 read replicas. | Automatic failover; verification reads are spread out; the write-heavy and read-heavy sides never share a database. |
 | Cache and rate limits | **ElastiCache Redis** with a replica | Disposable: the code falls back to the DB and to an in-memory limiter. |
 | Secrets, signing key | **AWS KMS** (Ed25519 signing key never leaves KMS), Secrets Manager | The key that makes certificates genuine must be the hardest thing to steal. |
+| Identity | identity service (2 replicas) + its own RDS database; tokens signed with a KMS-held key and published as JWKS; SMS codes through the same SMS gateway | Services verify tokens locally from the cached JWKS, so identity being down only blocks *new* sign-ins, never verification or signed-in work. Optionally federate staff to the state's existing SSO (OIDC) later. |
 | Region | **ap-south-1 (Mumbai)**, with ap-south-2 (Hyderabad) as warm standby for the read side | Data residency for a state programme, and lowest latency to users |
 
 ## 3. Scaling

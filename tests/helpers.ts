@@ -7,6 +7,7 @@ export const URLS = {
   notify: process.env.NOTIFY_URL ?? 'http://localhost:4004',
   mocks: process.env.MOCKS_URL ?? 'http://localhost:4100',
   edge: process.env.EDGE_URL ?? 'http://localhost:8080',
+  identity: process.env.IDENTITY_URL ?? 'http://localhost:4005',
 };
 export const INTERNAL = { 'x-internal-token': process.env.INTERNAL_TOKEN ?? 'dev-internal-token' };
 export const PARTNER_KEY = process.env.DEMO_PARTNER_KEY ?? 'pk_demo_jobportal_0123456789abcdef';

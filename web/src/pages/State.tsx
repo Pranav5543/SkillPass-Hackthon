@@ -1,27 +1,29 @@
 import { useEffect, useState } from 'react';
-import { API, call, get, fmt, short, type Session } from '../api';
+import { API, call, get, fmt, short, type Auth } from '../api';
 import { usePoll } from '../hooks';
 import { Act, Badge, Card, Empty, Notice } from '../ui';
 import { Officer } from './Officer';
 
-type Tab = 'approvals' | 'rules' | 'certificates' | 'corrections' | 'overdue';
+type Tab = 'approvals' | 'rules' | 'certificates' | 'corrections' | 'overdue' | 'users' | 'security';
 
-export function State({ session }: { session: Session }) {
+export function State({ auth }: { auth: Auth }) {
   const [tab, setTab] = useState<Tab>('approvals');
   return (
     <div className="stack">
-      <nav className="subtabs">{(['approvals', 'rules', 'certificates', 'corrections', 'overdue'] as Tab[]).map((t) =>
-        <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{{ approvals: 'Final approvals', rules: 'Course rules', certificates: 'Certificates', corrections: 'Corrections', overdue: 'Stuck / overdue' }[t]}</button>)}</nav>
-      {tab === 'approvals' && <Officer session={session} tokenKey="state" role="STATE" title="State office" />}
-      {tab === 'rules' && <Rules session={session} />}
-      {tab === 'certificates' && <Certificates session={session} />}
-      {tab === 'corrections' && <Corrections session={session} />}
-      {tab === 'overdue' && <Overdue session={session} />}
+      <nav className="subtabs">{(['approvals', 'rules', 'certificates', 'corrections', 'overdue', 'users', 'security'] as Tab[]).map((t) =>
+        <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{{ approvals: 'Final approvals', rules: 'Course rules', certificates: 'Certificates', corrections: 'Corrections', overdue: 'Stuck / overdue', users: 'Users', security: 'Sign-in log' }[t]}</button>)}</nav>
+      {tab === 'approvals' && <Officer auth={auth} />}
+      {tab === 'rules' && <Rules auth={auth} />}
+      {tab === 'certificates' && <Certificates auth={auth} />}
+      {tab === 'corrections' && <Corrections auth={auth} />}
+      {tab === 'overdue' && <Overdue auth={auth} />}
+      {tab === 'users' && <Users auth={auth} />}
+      {tab === 'security' && <SignInLog auth={auth} />}
     </div>
   );
 }
 
-function Rules({ session }: { session: Session }) {
+function Rules({ auth }: { auth: Auth }) {
   const { data: courses } = usePoll(() => get(`${API.batch}/courses`), 60000);
   const [course, setCourse] = useState('ELEC-101');
   const { data: versions, refresh } = usePoll(() => get(`${API.batch}/courses/${course}/rules`), 5000, [course]);
@@ -48,7 +50,7 @@ function Rules({ session }: { session: Session }) {
           <label>What changed<input value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="e.g. raised pass mark per 2026 guidelines" /></label>
         </div>
         <details><summary className="small">Stored as data (json-logic)</summary><pre className="json">{JSON.stringify(criteria, null, 2)}</pre></details>
-        <Act label="Publish new version" run={() => call('POST', `${API.batch}/courses/${course}/rules`, { token: session.tokens.state, body: { criteria, description: desc || undefined } })}
+        <Act label="Publish new version" run={() => call('POST', `${API.batch}/courses/${course}/rules`, { token: auth.token, body: { criteria, description: desc || undefined } })}
           onResult={(r, e) => { setMsg(e ? `Refused: ${e.message}` : `Published v${r.data.version}. Batches already submitted keep the version they were judged by.`); refresh(); }} />
         {msg && <Notice kind="info" onClose={() => setMsg(null)}>{msg}</Notice>}
       </Card>
@@ -64,9 +66,9 @@ function Rules({ session }: { session: Session }) {
   );
 }
 
-function Certificates({ session }: { session: Session }) {
+function Certificates({ auth }: { auth: Auth }) {
   const [q, setQ] = useState('');
-  const token = session.tokens.state;
+  const token = auth.token;
   const { data: certs, refresh } = usePoll(() => get(`${API.cert}/certificates${q ? `?q=${encodeURIComponent(q)}` : ''}`, token), 3000, [q]);
   return (
     <Card title="Issued certificates" actions={<input placeholder="Search number, name or candidate ref" value={q} onChange={(e) => setQ(e.target.value)} />}>
@@ -90,8 +92,8 @@ function Certificates({ session }: { session: Session }) {
   );
 }
 
-function Corrections({ session }: { session: Session }) {
-  const token = session.tokens.state;
+function Corrections({ auth }: { auth: Auth }) {
+  const token = auth.token;
   const { data, refresh } = usePoll(() => get(`${API.cert}/corrections`, token), 2500);
   const [msg, setMsg] = useState<string | null>(null);
   return (
@@ -109,14 +111,76 @@ function Corrections({ session }: { session: Session }) {
   );
 }
 
-function Overdue({ session }: { session: Session }) {
-  const { data } = usePoll(() => get(`${API.batch}/stuck`, session.tokens.state), 3000);
+function Overdue({ auth }: { auth: Auth }) {
+  const { data } = usePoll(() => get(`${API.batch}/stuck`, auth.token), 3000);
   return (
     <Card title="Batches past their deadline">
       <p className="muted small">The SLA escalator checks every few seconds; anything overdue raises a <code>BatchEscalated</code> event (to the district head or state office) without anyone chasing it.</p>
       {!data?.length ? <Empty>Nothing is overdue.</Empty> : (
         <table><thead><tr><th>Batch</th><th>District</th><th>Stage</th><th>Was due</th><th>Escalated</th></tr></thead>
           <tbody>{data.map((b: any) => <tr key={b.id}><td><code>{short(b.id)}</code></td><td>{b.district_id}</td><td>{b.stage}</td><td>{fmt(b.due_at)}</td><td>{b.escalated_at ? <Badge s="FAILED">{fmt(b.escalated_at)}</Badge> : '…'}</td></tr>)}</tbody></table>)}
+    </Card>
+  );
+}
+
+const ROLES = ['CENTRE', 'DISTRICT_OFFICER', 'QUALITY', 'STATE'] as const;
+
+/** Only these people can sign in. The State Office adds, disables, unlocks and resets them. */
+function Users({ auth }: { auth: Auth }) {
+  const token = auth.token;
+  const { data: users, refresh } = usePoll(() => get(`${API.identity}/users`, token), 4000);
+  const [f, setF] = useState({ username: '', displayName: '', role: 'DISTRICT_OFFICER', centreId: '', districtId: '', password: '' });
+  const [msg, setMsg] = useState<{ kind: 'ok' | 'bad'; text: string } | null>(null);
+  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  const patch = (id: string, body: object, done: string) => call('PATCH', `${API.identity}/users/${id}`, { token, body })
+    .then(() => { setMsg({ kind: 'ok', text: done }); refresh(); }).catch((e) => setMsg({ kind: 'bad', text: e.message }));
+  return (
+    <div className="grid2">
+      <Card title={`People who can sign in (${users?.length ?? 0})`}>
+        <div className="scroll"><table>
+          <thead><tr><th>User</th><th>Role / scope</th><th>Status</th><th>Last sign-in</th><th /></tr></thead>
+          <tbody>{(users ?? []).map((u: any) => {
+            const locked = u.lockedUntil && new Date(u.lockedUntil) > new Date();
+            return (
+              <tr key={u.id}>
+                <td><b>{u.displayName}</b><div className="small muted"><code>{u.username}</code></div></td>
+                <td className="small">{u.role}{u.centreId ? ` · ${u.centreId}` : ''}{u.districtId ? ` · ${u.districtId}` : ''}</td>
+                <td>{!u.active ? <Badge s="REJECTED">disabled</Badge> : locked ? <Badge s="FAILED">locked</Badge> : <Badge s="VALID">active</Badge>}</td>
+                <td className="small">{fmt(u.lastLoginAt)}</td>
+                <td className="row wrap">
+                  {locked && <button className="btn ghost small" onClick={() => patch(u.id, { unlock: true }, `${u.username} unlocked.`)}>Unlock</button>}
+                  {u.username !== auth.user.username && <button className={`btn small ${u.active ? 'danger' : 'ghost'}`} onClick={() => patch(u.id, { active: !u.active }, `${u.username} ${u.active ? 'disabled: can no longer sign in' : 'enabled'}.`)}>{u.active ? 'Disable' : 'Enable'}</button>}
+                  <button className="btn ghost small" onClick={() => { const pw = window.prompt(`New password for ${u.username} (10+ chars, letters and numbers):`); if (pw) patch(u.id, { password: pw, unlock: true }, `Password reset for ${u.username}.`); }}>Reset password</button>
+                </td>
+              </tr>);
+          })}</tbody>
+        </table></div>
+        {msg && <Notice kind={msg.kind} onClose={() => setMsg(null)}>{msg.text}</Notice>}
+      </Card>
+      <Card title="Add a person">
+        <div className="form">
+          <label>Username<input value={f.username} onChange={set('username')} placeholder="e.g. officer.ravi" /></label>
+          <label>Full name<input value={f.displayName} onChange={set('displayName')} /></label>
+          <label>Role<select value={f.role} onChange={set('role')}>{ROLES.map((r) => <option key={r} value={r}>{r}</option>)}</select></label>
+          {f.role === 'CENTRE' && <label>Centre ID<input value={f.centreId} onChange={set('centreId')} placeholder="CEN-003" /></label>}
+          {['CENTRE', 'DISTRICT_OFFICER'].includes(f.role) && <label>District ID<input value={f.districtId} onChange={set('districtId')} placeholder="DIST-HYD" /></label>}
+          <label>Temporary password<input type="password" value={f.password} onChange={set('password')} placeholder="10+ characters, letters and numbers" /></label>
+          <Act label="Create user" run={() => call('POST', `${API.identity}/users`, { token, body: { ...f, centreId: f.centreId || undefined, districtId: f.districtId || undefined } })}
+            onResult={(r, e) => { setMsg(e ? { kind: 'bad', text: e.message } : { kind: 'ok', text: `${r.data.username} can now sign in.` }); if (!e) { setF({ ...f, username: '', displayName: '', password: '' }); refresh(); } }} />
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+function SignInLog({ auth }: { auth: Auth }) {
+  const { data } = usePoll(() => get(`${API.identity}/auth/events`, auth.token), 4000);
+  return (
+    <Card title="Sign-in log (last 100)">
+      {!data?.length ? <Empty>No sign-ins yet.</Empty> : (
+        <div className="scroll"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>From</th></tr></thead>
+          <tbody>{data.map((e: any, i: number) => <tr key={i}><td className="small">{fmt(e.at)}</td><td><code>{e.subject}</code></td>
+            <td><Badge s={e.kind.endsWith('OK') || e.kind === 'OTP_SENT' || e.kind === 'USER_CREATED' ? 'VALID' : e.kind === 'LOCKED' || e.kind.endsWith('FAILED') ? 'REJECTED' : 'PENDING'}>{e.kind.replace(/_/g, ' ')}</Badge></td><td className="small muted">{e.ip}</td></tr>)}</tbody></table></div>)}
     </Card>
   );
 }

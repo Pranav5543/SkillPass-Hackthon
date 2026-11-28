@@ -19,8 +19,8 @@ export function buildApp(db: Db) {
     if (principal(req).centreId !== b.centre_id) throw new HttpError(403, 'forbidden', 'not your centre\'s batch');
   };
 
-  // ---------- demo mode only: hands the UI a token per role (stands in for a real identity service) ----------
-  if (process.env.DEMO_MODE !== 'false') {
+  // ---------- dev/testing only (DEMO_MODE=true): hands out a token per role. OFF by default; real logins come from the identity service ----------
+  if (process.env.DEMO_MODE === 'true') {
     app.get('/dev/session', (_req, res) => res.json({
       tokens: {
         centre: signToken({ sub: 'centre-CEN-001', role: 'CENTRE', centreId: 'CEN-001', districtId: 'DIST-HYD', name: 'Sunrise Skills Centre (Hyderabad)' }),

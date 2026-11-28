@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type Redis from 'ioredis';
 import { RateLimiterRedis, RateLimiterMemory, RateLimiterRes } from 'rate-limiter-flexible';
-import { createApp, errorHandler, ah, HttpError, requireInternal, sha256, logger, type Db } from '@skillpass/shared';
+import { createApp, errorHandler, ah, HttpError, requireInternal, requireInternalOr, sha256, logger, type Db } from '@skillpass/shared';
 import { stateHash } from './projection.ts';
 import { rebuild } from './rebuild.ts';
 
@@ -115,8 +115,8 @@ export function buildApp(o: { publicDb: Db; partnerDb: Db; cache: Redis; certSer
   });
 
   // ---- operations ----
-  app.get('/admin/state-hash', requireInternal, ah(async (_req, res) => res.json(await stateHash(publicDb))));
-  app.post('/admin/rebuild', requireInternal, ah(async (_req, res) => {
+  app.get('/admin/state-hash', requireInternalOr('STATE'), ah(async (_req, res) => res.json(await stateHash(publicDb))));
+  app.post('/admin/rebuild', requireInternalOr('STATE'), ah(async (_req, res) => {
     const out = await rebuild(publicDb, o.certServiceUrl);
     try { const keys = await cache.keys('v:*'); if (keys.length) await cache.del(...keys); } catch { /* cache optional */ }
     logger.info(out, 'rebuild complete');
@@ -128,7 +128,7 @@ export function buildApp(o: { publicDb: Db; partnerDb: Db; cache: Redis; certSer
       on conflict (id) do update set key_hash = excluded.key_hash, webhook_url = excluded.webhook_url, webhook_secret = excluded.webhook_secret, per_minute = excluded.per_minute`);
     res.status(201).json({ id: b.id });
   }));
-  app.get('/admin/webhooks', requireInternal, ah(async (_req, res) => res.json((await publicDb.execute(sql`select id, partner_id, cert_no, type, status, attempts, next_attempt_at, last_error from webhook_deliveries order by created_at desc limit 100`)).rows)));
+  app.get('/admin/webhooks', requireInternalOr('STATE'), ah(async (_req, res) => res.json((await publicDb.execute(sql`select id, partner_id, cert_no, type, status, attempts, next_attempt_at, last_error from webhook_deliveries order by created_at desc limit 100`)).rows)));
 
   app.use(errorHandler);
   return app;

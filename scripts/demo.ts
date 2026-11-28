@@ -55,9 +55,9 @@ say('5. Certificates are generated asynchronously and sent (WhatsApp, SMS fallba
 const certs = await waitFor(async () => { const c = await certsOfBatch(batch.id); return c.length === fin.body.certificatesRequested ? c : null; }, 60000);
 ok(`${certs.length} certificates issued, ${new Set(certs).size} unique numbers`);
 await sleep(8000);
-const notif = (await call('GET', `${URLS.notify}/notifications`)).body;
+const notif = (await call('GET', `${URLS.notify}/notifications`, { token: who.state() })).body;
 info(`notification states (all batches so far): ${JSON.stringify(notif)}`);
-const sample = (await call('GET', `${URLS.notify}/notifications/${certs[0]}`)).body;
+const sample = (await call('GET', `${URLS.notify}/notifications/${certs[0]}`, { token: who.state() })).body;
 info(`history of ${certs[0]}: ${sample.history.map((h: any) => h.note).join(' → ')}`);
 
 say('6. Anyone verifies — edge file, API, and partner bulk API (1,000 numbers)');

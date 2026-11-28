@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { API, call, get, fmt, type Session } from '../api';
+import { API, call, get, fmt, type Auth } from '../api';
 import { usePoll } from '../hooks';
 import { Act, Badge, Card, Empty, Notice } from '../ui';
 
 const SERVICES = [
+  { name: 'identity', url: `${API.identity}/health`, docker: 'identity' },
   { name: 'batch-workflow', url: `${API.batch}/health`, docker: 'batch-workflow' },
   { name: 'certificate', url: `${API.cert}/health`, docker: 'certificate' },
   { name: 'verification-api', url: `${API.verify}/health`, docker: 'verification-api' },
@@ -16,11 +17,11 @@ export function useHealth() {
   return usePoll(() => Promise.all(SERVICES.map(async (s) => ({ ...s, up: await fetch(s.url, { cache: 'no-store' }).then((r) => r.ok).catch(() => false) }))), 2000);
 }
 
-export function System({ session }: { session: Session }) {
-  const internal = { 'x-internal-token': session.internalToken };
+export function System({ auth }: { auth: Auth }) {
+  const token = auth.token;
   const { data: health } = useHealth();
-  const { data: notif } = usePoll(() => get(`${API.notify}/notifications`), 2500);
-  const { data: hooks } = usePoll(() => get(`${API.verify}/admin/webhooks`, undefined, internal), 3000);
+  const { data: notif } = usePoll(() => get(`${API.notify}/notifications`, token), 2500);
+  const { data: hooks } = usePoll(() => get(`${API.verify}/admin/webhooks`, token), 3000);
   const { data: received } = usePoll(() => get(`${API.mocks}/partner/received`), 3000);
   const { data: polled, refresh: refreshChaos } = usePoll(() => get(`${API.mocks}/chaos`), 5000);
   const [local, setLocal] = useState<any>(null);   // optimistic: controls react instantly, server confirms
@@ -65,8 +66,8 @@ export function System({ session }: { session: Session }) {
         <Card title="Rebuild verification data from the event log">
           <p className="small muted">Replays every certificate event into a fresh read model inside one transaction, then compares a fingerprint of all answers.</p>
           <Act label="Rebuild now" run={async () => {
-            const before = await get(`${API.verify}/admin/state-hash`, undefined, internal);
-            const after = (await call('POST', `${API.verify}/admin/rebuild`, { headers: internal })).data;
+            const before = await get(`${API.verify}/admin/state-hash`, token);
+            const after = (await call('POST', `${API.verify}/admin/rebuild`, { token })).data;
             return { before, after };
           }} onResult={(r, e) => setRebuild(e ? { error: e.message } : r)} />
           {rebuild?.after && <Notice kind={rebuild.before.hash === rebuild.after.hash ? 'ok' : 'bad'}>

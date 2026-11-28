@@ -16,7 +16,6 @@ x-node: &node
     JWT_SECRET: dev-only-secret-change-me
     INTERNAL_TOKEN: dev-internal-token
     DOWNLOAD_SECRET: dev-download-secret
-    DEMO_MODE: "true"
     BUS_URL: redis://redis-bus:6379
     CACHE_URL: redis://redis-cache:6379
     LOG_LEVEL: info
@@ -58,6 +57,13 @@ services:
     command: ["npx", "tsx", "mocks/src/main.ts"]
     environment: { SERVICE_NAME: mocks, PORT: "4100" }
     depends_on: []
+
+  # ---------------- identity: staff login (password) + candidate login (SMS code) ----------------
+  identity:
+    <<: *node
+    command: ["npx", "tsx", "services/identity/src/main.ts"]
+    environment: { <<: *env, SERVICE_NAME: identity, PORT: "4005", DATABASE_URL: "postgres://postgres@postgres:5432/skillpass_identity",
+      PROVIDERS_URL: "http://mocks:4100", DEMO_PASSWORD: "SkillPass@2026", OTP_PEPPER: dev-otp-pepper-change-me }
 
   # ---------------- domain services ----------------
   batch-workflow:
@@ -132,7 +138,7 @@ services:
     command: ["npx", "vitest", "run"]
     environment: { <<: *env, TEST_MODE: container, PG_BASE_URL: "postgres://postgres@postgres:5432",
       BATCH_URL: "http://batch-workflow:4001", CERT_URL: "http://certificate:4002", VERIFY_URL: "http://verification-api:4003",
-      NOTIFY_URL: "http://notification:4004", MOCKS_URL: "http://mocks:4100", EDGE_URL: "http://edge:8080" }
+      NOTIFY_URL: "http://notification:4004", MOCKS_URL: "http://mocks:4100", EDGE_URL: "http://edge:8080", IDENTITY_URL: "http://identity:4005" }
     healthcheck: { disable: true }
 
 volumes: { pgdata: {}, busdata: {}, storage: {}, keys: {}, edgedata: {} }
