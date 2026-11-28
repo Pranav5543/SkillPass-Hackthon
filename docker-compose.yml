@@ -1,0 +1,111 @@
+# docker compose up --build      → whole system + demo data
+# docker compose stop certificate → watch the rest cope
+x-node: &node
+  build: .
+  image: skillpass:local
+  restart: unless-stopped
+  environment: &env
+    JWT_SECRET: dev-only-secret-change-me
+    INTERNAL_TOKEN: dev-internal-token
+    BUS_URL: redis://redis-bus:6379
+    CACHE_URL: redis://redis-cache:6379
+    LOG_LEVEL: info
+  depends_on: &deps
+    postgres: { condition: service_healthy }
+    redis-bus: { condition: service_healthy }
+    redis-cache: { condition: service_healthy }
+
+services:
+  # ---------- infrastructure ----------
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_HOST_AUTH_METHOD: trust }
+    command: ["postgres", "-c", "max_connections=300"]
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "postgres"], interval: 2s, retries: 30 }
+  redis-bus:      # event broker (Redis Streams). Durable: AOF on.
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    ports: ["6380:6379"]
+    volumes: [busdata:/data]
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 2s, retries: 30 }
+  redis-cache:    # cache + rate-limit counters. Disposable: no persistence.
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    ports: ["6379:6379"]
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 2s, retries: 30 }
+
+  # ---------- stand-ins for WhatsApp, SMS and a partner portal ----------
+  mocks:
+    <<: *node
+    command: ["npx", "tsx", "mocks/src/main.ts"]
+    environment: { SERVICE_NAME: mocks, PORT: "4100" }
+    depends_on: []
+    ports: ["4100:4100"]
+
+  # ---------- domain services ----------
+  batch-workflow:
+    <<: *node
+    command: ["npx", "tsx", "services/batch-workflow/src/main.ts"]
+    environment: { <<: *env, SERVICE_NAME: batch-workflow, DATABASE_URL: postgres://postgres@postgres:5432/skillpass_batch, PORT: "4001" }
+    ports: ["4001:4001"]
+    healthcheck: &hc { test: ["CMD", "node", "-e", "fetch('http://localhost:'+process.env.PORT+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"], interval: 3s, retries: 40 }
+
+  certificate:
+    <<: *node
+    command: ["npx", "tsx", "services/certificate/src/main.ts"]
+    environment: { <<: *env, SERVICE_NAME: certificate, DATABASE_URL: postgres://postgres@postgres:5432/skillpass_cert, PORT: "4002",
+      STORAGE_DIR: /data/storage, KEYS_DIR: /data/keys, EDGE_DIR: /data/edge, PUBLIC_VERIFY_URL: http://localhost:8080/verify, ISSUE_CONCURRENCY: "4" }
+    volumes: [storage:/data/storage, keys:/data/keys, edgedata:/data/edge]
+    ports: ["4002:4002"]
+    healthcheck: *hc
+
+  verification-api:
+    <<: *node
+    command: ["npx", "tsx", "services/verification/src/main.ts"]
+    environment: { <<: *env, SERVICE_NAME: verification-api, ROLE: api, DATABASE_URL: postgres://postgres@postgres:5432/skillpass_verify, PORT: "4003", CERT_SERVICE_URL: http://certificate:4002 }
+    ports: ["4003:4003"]
+    healthcheck: *hc
+  verification-projector:
+    <<: *node
+    command: ["npx", "tsx", "services/verification/src/main.ts"]
+    environment: { <<: *env, SERVICE_NAME: verification-projector, ROLE: projector, DATABASE_URL: postgres://postgres@postgres:5432/skillpass_verify }
+  verification-webhooks:
+    <<: *node
+    command: ["npx", "tsx", "services/verification/src/main.ts"]
+    environment: { <<: *env, SERVICE_NAME: verification-webhooks, ROLE: webhooks, DATABASE_URL: postgres://postgres@postgres:5432/skillpass_verify, WEBHOOK_MAX_BACKOFF_SECONDS: "30" }
+
+  edge-publisher:
+    <<: *node
+    command: ["npx", "tsx", "services/edge-publisher/src/main.ts"]
+    environment: { <<: *env, SERVICE_NAME: edge-publisher, EDGE_DIR: /data/edge }
+    volumes: [edgedata:/data/edge]
+    depends_on: { redis-bus: { condition: service_healthy } }
+
+  notification:
+    <<: *node
+    command: ["npx", "tsx", "services/notification/src/main.ts"]
+    environment: { <<: *env, SERVICE_NAME: notification, DATABASE_URL: postgres://postgres@postgres:5432/skillpass_notify, PORT: "4004",
+      PROVIDERS_URL: http://mocks:4100, SELF_URL: http://notification:4004, PUBLIC_BASE_URL: http://localhost:4002, WA_RECEIPT_TIMEOUT_SECONDS: "10" }
+    ports: ["4004:4004"]
+    healthcheck: *hc
+
+  # ---------- edge (CDN stand-in) ----------
+  edge:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    environment: { NGINX_MIME: /etc/nginx/mime.types, NGINX_LOG_DIR: /var/log/nginx, EDGE_PORT: "8080", EDGE_STATIC: /srv/static, EDGE_DATA: /srv/data, VERIFY_UPSTREAM: verification-api:4003 }
+    command: ["sh", "-c", "envsubst '$$NGINX_MIME $$NGINX_LOG_DIR $$EDGE_PORT $$EDGE_STATIC $$EDGE_DATA $$VERIFY_UPSTREAM' < /tmpl/nginx.conf.template > /etc/nginx/nginx.conf && exec nginx -g 'daemon off;'"]
+    volumes: [./edge/nginx.conf.template:/tmpl/nginx.conf.template:ro, ./edge/static:/srv/static:ro, edgedata:/srv/data:ro]
+    ports: ["8080:8080"]
+
+  # ---------- one-shot: demo data ----------
+  seed:
+    <<: *node
+    restart: "no"
+    command: ["npx", "tsx", "scripts/seed.ts"]
+    environment: { <<: *env, BATCH_URL: http://batch-workflow:4001, VERIFY_URL: http://verification-api:4003, MOCKS_URL: http://mocks:4100, BATCH_DATABASE_URL: postgres://postgres@postgres:5432/skillpass_batch }
+    depends_on: { batch-workflow: { condition: service_healthy }, verification-api: { condition: service_healthy }, mocks: { condition: service_started } }
+
+volumes: { pgdata: {}, busdata: {}, storage: {}, keys: {}, edgedata: {} }
