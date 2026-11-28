@@ -11,6 +11,10 @@ docker compose up --build -d     # first run 5–10 min, then ~30 s
 ```
 Open **http://localhost:8080** and start with the **Start here** tab. On Windows, follow [SETUP-WINDOWS.md](SETUP-WINDOWS.md) and run `.\check.ps1` to confirm everything is up.
 
+| Verification during an outage | System panel |
+|---|---|
+| ![](docs/screenshots/verification-during-outage.png) | ![](docs/screenshots/system-panel.png) |
+
 Every role has its own tab (centre, three officers, quality team, state office, candidate, employers/partners), plus a **System** tab. The System tab shows live service health, lets you break WhatsApp, SMS or the partner portal, lists the partner webhooks we sent, and runs a rebuild from events.
 
 **Contents:**
